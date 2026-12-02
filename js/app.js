@@ -136,7 +136,7 @@ V.home = () => {
     } else {
       main = `<div class="alldone">${icon('check', 'big')}<h3>أتممت مراجعة ${d === t ? 'اليوم' : 'هذا اليوم'}</h3><p class="muted">بارك الله فيك وثبّتك.</p></div>`;
     }
-    const newRows = past ? '' : news.map((it) => newRow(it, d)).join('');
+    const newRows = past ? '' : groupNew(news).map((g) => newRow(g, d)).join('');
     const watermark = cur && !past ? `<span class="wm">${PERIOD_NAMES[cur.p]}</span>` : '';
     const remainingW = real.filter((p) => !p.done).reduce((s, p) => s + segWeight(p.seg), 0);
     reviewHtml = `<div class="card review">${watermark}<div class="rv-main">${main}</div>${newRows ? `<div class="rv-news">${newRows}</div>` : ''}</div>
@@ -201,15 +201,31 @@ V.home = () => {
     ${prog}
   </div>${tabbar('home')}`;
 };
-function newRow(it, d) {
-  const left = S.settings.newDays - diffDays(it.date, d);
-  const k = `${d}:${it.id}`;
-  const on = !!S.newDone[k];
+// new-memorization items grouped per surah (in mushaf order) with their ranges merged
+function groupNew(items) {
+  const by = new Map();
+  for (const it of items) { if (!by.has(it.s)) by.set(it.s, []); by.get(it.s).push(it); }
+  return [...by.entries()].sort((x, y) => x[0] - y[0]).map(([s, its]) => {
+    its.sort((x, y) => x.a - y.a || x.b - y.b);
+    const ranges = [];
+    for (const it of its) {
+      const l = ranges[ranges.length - 1];
+      if (l && it.a <= l[1] + 1) l[1] = Math.max(l[1], it.b); else ranges.push([it.a, it.b]);
+    }
+    return { s, items: its, label: `${surahName(s)} ${ranges.map(([x, y]) => (x === y ? ar(x) : `${ar(x)}–${ar(y)}`)).join('، ')}` };
+  });
+}
+function newRow(grp, d) {
+  const lefts = grp.items.map((it) => S.settings.newDays - diffDays(it.date, d));
+  const lo = Math.min(...lefts), hi = Math.max(...lefts);
+  const keys = grp.items.map((it) => `${d}:${it.id}`);
+  const on = keys.every((k) => S.newDone[k]);
+  const left = lo === hi ? dayWord(lo) : `${ar(lo)}–${ar(hi)} ${hi <= 10 ? 'أيام' : 'يومًا'}`;
   return `<div class="nrow">
     <span class="ricon gold">${icon('book')}</span>
-    <span class="grow"><b>${surahName(it.s)} ${ar(it.a)}–${ar(it.b)}</b></span>
-    <span class="pill gold">حديث · ${dayWord(left)}</span>
-    <button class="check ${on ? 'on' : ''}" data-act="new-done" data-k="${k}" aria-label="تمت مراجعته">${on ? icon('check') : ''}</button>
+    <span class="grow"><b>${grp.label}</b></span>
+    <span class="pill gold">حديث · ${left}</span>
+    <button class="check ${on ? 'on' : ''}" data-act="new-done" data-k="${keys.join(',')}" aria-label="تمت مراجعته">${on ? icon('check') : ''}</button>
   </div>`;
 }
 
@@ -230,8 +246,9 @@ A['seg-done'] = (el) => {
   if (S.done[k]) toast('تقبّل الله ✓');
 };
 A['new-done'] = (el) => {
-  const k = el.dataset.k;
-  if (S.newDone[k]) delete S.newDone[k]; else S.newDone[k] = 1;
+  const keys = el.dataset.k.split(',');
+  const on = keys.every((k) => S.newDone[k]);
+  for (const k of keys) { if (on) delete S.newDone[k]; else S.newDone[k] = 1; }
   save();
   if (sheetOpen()) A.daily(); else rerender();
 };
@@ -261,7 +278,7 @@ A.daily = () => {
       <span class="pcol">${isCur ? '<span class="pill lav">للمراجعة</span>' : ''}${p.done ? '<span class="pill teal">مكتملة</span>' : ''}${mis ? `<span class="pill red">${icon('alertC')} ${ar(mis)}</span>` : ''}<small class="muted">${pagesLabel(segWeight(p.seg))} ص</small></span>
     </button>`;
   }).join('');
-  openSheet(`${news.map((it) => `<div class="card">${newRow(it, d)}</div>`).join('')}
+  openSheet(`${groupNew(news).map((g) => `<div class="card">${newRow(g, d)}</div>`).join('')}
     <h3 class="sub">المراجعة</h3>${rows || '<p class="muted">لا توجد فترات.</p>'}
     ${d > today() ? '<p class="muted small">أوراد الأيام القادمة تقديرية: تتأخر إذا فات ورد قبلها.</p>' : ''}`, { title: 'يومي' });
 };
@@ -556,13 +573,14 @@ V.hifz = () => {
   } else {
     planCard = `<a class="card plan" href="#/plan"><div class="row"><b>لا توجد خطة حفظ</b>${icon('chevL')}</div><div class="muted">أنشئ خطة لتحديد نقطة البداية والكمية اليومية.</div></a>`;
   }
-  const list = news.map((it) => {
-    const left = S.settings.newDays - diffDays(it.date, today());
-    return `<div class="card nitem"><div class="grow"><b>${surahName(it.s)} ${ar(it.a)}–${ar(it.b)}</b>
-      <small class="muted">حُفظ ${shortFmt.format(parseKey(it.date))} · ${left > 0 ? `يُراجع يوميًا · بقي ${dayWord(left)}` : 'ينضم للبرنامج'}</small></div>
-      <button class="cbtn sm" data-act="open-ayah" data-g="${gid(it.s, it.a)}" aria-label="فتح">${icon('book')}</button>
-      <button class="cbtn sm" data-act="del-new" data-id="${it.id}" aria-label="حذف">${icon('trash')}</button></div>`;
-  }).join('');
+  const list = groupNew(news).map((g) => `<div class="card nitem grp-new"><div class="row"><b class="grow">${g.label}</b>
+      <button class="cbtn sm" data-act="open-ayah" data-g="${gid(g.s, g.items[0].a)}" aria-label="فتح">${icon('book')}</button></div>
+      ${g.items.map((it) => {
+        const left = S.settings.newDays - diffDays(it.date, today());
+        return `<div class="sub-item"><span class="grow"><span>${ar(it.a)}–${ar(it.b)}</span>
+          <small class="muted">حُفظ ${shortFmt.format(parseKey(it.date))} · ${left > 0 ? `بقي ${dayWord(left)}` : 'ينضم للبرنامج'}</small></span>
+          <button class="cbtn sm" data-act="del-new" data-id="${it.id}" aria-label="حذف">${icon('trash')}</button></div>`;
+      }).join('')}</div>`).join('');
   const grads = S.graduated.slice(-5).reverse().map((it) => `<div class="mini-row">${surahName(it.s)} ${ar(it.a)}–${ar(it.b)} <span class="muted">· انضم ${shortFmt.format(parseKey(it.joined))}</span></div>`).join('');
   const week = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6));
   const maxv = Math.max(1, ...week.map((k) => S.memLog[k] || 0));

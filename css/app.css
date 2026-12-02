@@ -383,3 +383,7 @@ input[type=range]::-moz-range-thumb { width: 54px; height: 36px; border-radius: 
 .dd-row.post { color: var(--red); }
 .dd-row.post .ic { width: 18px; height: 18px; }
 .dd-range .link { margin-top: 6px; font-size: 14px; }
+
+.grp-new { display: block; }
+.grp-new .sub-item { display: flex; align-items: center; gap: 8px; padding: 8px 0 0; margin-top: 8px; border-top: 1px solid var(--line); }
+.grp-new .sub-item small { display: block; }
