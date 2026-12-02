@@ -361,3 +361,11 @@ input[type=range]::-moz-range-thumb { width: 54px; height: 36px; border-radius: 
 .ed1405 .mpage.opening .mln, .mpage.ed1405.opening .mln { text-align: center; }
 .ayah-glyphs .old { font-size: 26px; line-height: 2.2; gap: 0 .3em; }
 .mushaf-pick .mp { text-align: right; cursor: pointer; padding: 0; color: inherit; }
+
+.dots i.x { background: var(--red); opacity: .6; }
+.prow.postponed { opacity: .75; }
+.prow.postponed .diamond { background: var(--red-bg); color: var(--red); }
+.tile small { font-size: 12px; }
+.cyc .late { display: block; color: var(--gold); margin-top: 2px; }
+.parts .ic { width: 18px; height: 18px; color: var(--teal); vertical-align: -3px; }
+.late-t { color: var(--gold); font-size: 12px; }

@@ -1,5 +1,5 @@
 import { META, EDITION, EDITIONS, setEdition, loadOldFont, OLD_FAMILY, plainFeatures, featureCss, loadMeta, surahName, ayahCount, gid, fromGid, pageOf, ar, arNum, PERIOD_NAMES, partLabel, rangesToSurahParts, loadPage, loadFont, fontFamily, glyph, audioUrl, surahStartPage } from './quran.js';
-import { S, save, today, addDays, diffDays, keyOf, parseKey, tick, dayPeriods, dayStatus, segWeight, segParts, cycleFor, cycleEnd, mistakesIn, toggleMistake, hasMistake, activeNewItems, registerNew, knownStats, knownRangesGid, restartCycle, replaceState, resetAll, onChange } from './store.js';
+import { S, save, today, addDays, diffDays, keyOf, parseKey, tick, dayPeriods, dayStatus, segWeight, segParts, cycleFor, cycleEnd, cycleProjection, cycleCounts, cycleLateSlots, currentCycle, toggleDone, mistakesIn, toggleMistake, hasMistake, activeNewItems, registerNew, knownStats, knownRangesGid, restartCycle, replaceState, resetAll, onChange } from './store.js';
 import { icon, esc, openSheet, closeSheet, sheetOpen, toast, stepper, toggle, confirmSheet } from './ui.js';
 import { buildPage, fitPage, decorate, applyHidden, pagesForRanges } from './mushaf.js';
 
@@ -43,6 +43,13 @@ const segFirstLast = (seg) => {
   if (parts.length === 1) return partLabel(f);
   return `${partLabel(f)} ← ${partLabel(l)}`;
 };
+function lateLabel(n) {
+  const d = Math.floor(n / 5), r = n % 5;
+  const parts = [];
+  if (d) parts.push(dayWord(d));
+  if (r) parts.push(r === 1 ? 'وِرد واحد' : r === 2 ? 'وِردان' : `${ar(r)} أوراد`);
+  return parts.join(' و');
+}
 const minutesLabel = (w) => {
   const m = S.settings.minutesPerPage;
   if (!m) return '';
@@ -87,7 +94,7 @@ V.home = () => {
   const t = today();
   const d = homeDate || t;
   const periods = dayPeriods(d);
-  const real = (periods || []).filter((p) => !p.empty);
+  const real = periods || [];
   const doneN = real.filter((p) => p.done).length;
   const cur = real.find((p) => !p.done);
   const news = activeNewItems(d);
@@ -105,7 +112,14 @@ V.home = () => {
     </div>`;
   } else {
     let main;
-    if (cur) {
+    const past = d < t;
+    if (past) {
+      const doneList = periods.filter((p) => p.done);
+      const post = periods.filter((p) => p.postponed).length;
+      main = `<h3 class="pname">${doneList.length === periods.length ? 'اكتمل اليوم' : `${ar(doneList.length)} من ${ar(periods.length)}`}</h3>
+        <div class="parts">${doneList.map((p) => `<div>${icon('check')} ${segFirstLast(p.seg)}</div>`).join('') || '<div class="muted">لم تُراجَع أي فترة.</div>'}</div>
+        ${post ? `<p class="muted">أُجِّل ${ar(post)} ${post === 1 ? 'ورد' : 'أوراد'} فتأخّر البرنامج ${post === 5 ? 'يومًا كاملًا' : `${ar(post)} ${post === 1 ? 'فترة' : 'فترات'}`}.</p>` : ''}`;
+    } else if (cur) {
       const w = segWeight(cur.seg);
       const parts = segParts(cur.seg);
       const mis = mistakesIn(cur.seg);
@@ -122,13 +136,13 @@ V.home = () => {
     } else {
       main = `<div class="alldone">${icon('check', 'big')}<h3>أتممت مراجعة ${d === t ? 'اليوم' : 'هذا اليوم'}</h3><p class="muted">بارك الله فيك وثبّتك.</p></div>`;
     }
-    const newRows = news.map((it) => newRow(it, d)).join('');
-    const watermark = cur ? `<span class="wm">${PERIOD_NAMES[cur.p]}</span>` : '';
+    const newRows = past ? '' : news.map((it) => newRow(it, d)).join('');
+    const watermark = cur && !past ? `<span class="wm">${PERIOD_NAMES[cur.p]}</span>` : '';
     const remainingW = real.filter((p) => !p.done).reduce((s, p) => s + segWeight(p.seg), 0);
     reviewHtml = `<div class="card review">${watermark}<div class="rv-main">${main}</div>${newRows ? `<div class="rv-news">${newRows}</div>` : ''}</div>
       <button class="card daybar" data-act="daily">
-        <span class="dots">${periods.map((p) => `<i class="${p.done ? 'd' : ''} ${cur && p.key === cur.key ? 'c' : ''} ${p.empty ? 'e' : ''}"></i>`).join('')}</span>
-        <span class="muted">${remainingW > 0 ? `تبقّى ${pagesLabel(remainingW)} ص ${d === t ? 'اليوم' : ''}` : 'اكتملت الفترات'}</span>
+        <span class="dots">${periods.map((p) => `<i class="${p.done ? 'd' : ''} ${cur && !past && p.key === cur.key ? 'c' : ''} ${p.postponed ? 'x' : ''}"></i>`).join('')}</span>
+        <span class="muted">${past ? 'تفاصيل اليوم' : remainingW > 0 ? `تبقّى ${pagesLabel(remainingW)} ص ${d === t ? 'اليوم' : ''}` : 'اكتملت الفترات'}</span>
         ${icon('chevL')}
       </button>`;
   }
@@ -149,16 +163,17 @@ V.home = () => {
   }
 
   // progress
-  const c = cycleFor(t);
+  const c = currentCycle();
   let prog = '';
   if (c) {
     const dayN = diffDays(c.start, t) + 1;
-    const total = c.segs.filter((x) => x.length).length;
-    const done = Object.keys(S.done).filter((k) => k.startsWith(c.n + ':')).length;
+    const { total, done } = cycleCounts(c);
     const pct = total ? Math.round((done / total) * 100) : 0;
+    const pr = cycleProjection(c);
+    const lateN = cycleLateSlots(c);
     prog = `<div class="sec-h"><h2>التقدّم</h2><a href="#/history" class="muted link">السجل ${icon('chevL')}</a></div>
       <div class="tiles">
-        <a class="card tile" href="#/history"><small class="muted">الدورة الحالية</small><div class="ring" style="--p:${pct}"><span>${ar(pct)}٪</span></div><b>اليوم ${ar(dayN)} من ${ar(c.days)}</b></a>
+        <a class="card tile" href="#/history"><small class="muted">الدورة الحالية</small><div class="ring" style="--p:${pct}"><span>${ar(pct)}٪</span></div><b>اليوم ${ar(dayN)}</b>${pr && !pr.finished ? `<small class="muted">تنتهي ${shortFmt.format(parseKey(pr.date))} · ${PERIOD_NAMES[pr.p]}</small>` : ''}${lateN ? `<small class="late-t">متأخرة ${lateLabel(lateN)}</small>` : ''}</a>
         <a class="card tile" href="#/history"><small class="muted">الفترات المنجزة</small><div class="big-num">${ar(done)}</div><b class="muted">من ${ar(total)}</b></a>
       </div>`;
   }
@@ -206,8 +221,9 @@ A.day = (el) => {
 A['date-swap'] = () => { S.settings.hijriFirst = !S.settings.hijriFirst; save(); rerender(); };
 A['seg-done'] = (el) => {
   const k = el.dataset.key;
-  if (S.done[k]) delete S.done[k]; else S.done[k] = today();
-  save();
+  const r = toggleDone(k);
+  const msg = { 'not-last': 'يمكن إلغاء آخر فترة أكملتها اليوم فقط', 'out-of-order': 'أكمل الفترات بالترتيب', 'not-today': 'هذه الفترة ليست من أوراد اليوم' }[r];
+  if (msg) { toast(msg); return; }
   closeSheet(true);
   if (current.path === 'home') rerender(); else go('home');
   if (S.done[k]) toast('تقبّل الله ✓');
@@ -224,9 +240,16 @@ A['open-seg'] = (el) => go(`reader?key=${el.dataset.key}&mode=${el.dataset.mode}
 A.daily = () => {
   const d = homeDate || today();
   const ps = dayPeriods(d) || [];
-  const news = activeNewItems(d);
-  let firstOpen = true;
-  const rows = ps.filter((p) => !p.empty).map((p) => {
+  const news = d < today() ? [] : activeNewItems(d);
+  let firstOpen = d === today();
+  const past = d < today();
+  const rows = ps.map((p) => {
+    if (p.postponed) {
+      return `<div class="card prow postponed"><span class="diamond">${icon('undo')}</span><span class="grow"><b>${PERIOD_NAMES[p.p]}</b><small>أُجِّل الورد إلى الفترة التالية</small></span><span class="pill red">مؤجَّل</span></div>`;
+    }
+    if (past) {
+      return `<div class="card prow isdone"><span class="diamond">${icon('check')}</span><span class="grow"><b>${PERIOD_NAMES[p.p]}</b><small>${segFirstLast(p.seg)}</small></span><span class="pcol"><small class="muted">${pagesLabel(segWeight(p.seg))} ص</small></span></div>`;
+    }
     const locked = !p.done && !firstOpen;
     const isCur = !p.done && firstOpen;
     if (!p.done) firstOpen = false;
@@ -238,7 +261,8 @@ A.daily = () => {
     </button>`;
   }).join('');
   openSheet(`${news.map((it) => `<div class="card">${newRow(it, d)}</div>`).join('')}
-    <h3 class="sub">المراجعة</h3>${rows || '<p class="muted">لا توجد فترات.</p>'}`, { title: 'يومي' });
+    <h3 class="sub">المراجعة</h3>${rows || '<p class="muted">لا توجد فترات.</p>'}
+    ${d > today() ? '<p class="muted small">أوراد الأيام القادمة تقديرية: تتأخر إذا فات ورد قبلها.</p>' : ''}`, { title: 'يومي' });
 };
 A.locked = () => toast('أكمل الفترة السابقة أولًا');
 A['period-menu'] = (el) => {
@@ -246,7 +270,7 @@ A['period-menu'] = (el) => {
   const done = !!S.done[k];
   const d = homeDate || today();
   const p = (dayPeriods(d) || []).find((x) => x.key === k);
-  if (!p) return;
+  if (!p || p.postponed) return;
   openSheet(`<div class="parts big">${segParts(p.seg).map((x) => `<div>${partLabel(x)}</div>`).join('')}</div>
     <p class="muted">${pagesLabel(segWeight(p.seg))} صفحة ${minutesLabel(segWeight(p.seg))}</p>
     <button class="btn lav wide" data-act="seg-done" data-key="${k}">${done ? `${icon('undo')} إلغاء الإكمال` : `${icon('check')} تحديد كمكتمل`}</button>
@@ -713,12 +737,14 @@ V.history = () => {
   }
   const monthName = new Intl.DateTimeFormat('ar-EG', { month: 'long' }).format(first);
   const cycles = S.cycles.slice().reverse().map((c) => {
-    const total = c.segs.filter((x) => x.length).length;
-    const done = Object.keys(S.done).filter((k) => k.startsWith(c.n + ':')).length;
+    const { total, done } = cycleCounts(c);
     const pct = total ? Math.round((done / total) * 100) : 0;
-    const active = diffDays(c.start, t) >= 0 && diffDays(c.start, t) < c.days;
+    const active = c === currentCycle() && done < total;
+    const pr = cycleProjection(c);
+    const lateN = active ? cycleLateSlots(c) : 0;
     return `<div class="card cyc"><div class="row"><b>الدورة ${ar(c.n)}</b><span class="pill">${dayWord(c.days)}</span><span class="pill">حفص</span>${active ? '<span class="pill green">نشط</span>' : ''}<span class="grow"></span><b class="teal-t">${ar(pct)}٪</b></div>
-      <small class="muted">${shortFmt.format(parseKey(c.start))} ← ${shortFmt.format(parseKey(cycleEnd(c)))} · ${ar(c.pages)} صفحة</small>
+      <small class="muted">${shortFmt.format(parseKey(c.start))} ← ${shortFmt.format(parseKey(cycleEnd(c)))}${pr && !pr.finished ? ` (${PERIOD_NAMES[pr.p]})` : ''} · ${ar(c.pages)} صفحة</small>
+      ${lateN ? `<small class="late">متأخرة ${lateLabel(lateN)} عن موعدها، فتأجّل الختم</small>` : ''}
       <div class="bar"><i style="width:${pct}%"></i></div></div>`;
   }).join('');
 
@@ -730,7 +756,7 @@ V.history = () => {
         <button class="cbtn" data-act="mon" data-d="1" aria-label="الشهر التالي">${icon('chevL')}</button></div>
       <div class="wk">${['أح', 'إث', 'ثل', 'أر', 'خم', 'جم', 'سب'].map((x) => `<span>${x}</span>`).join('')}</div>
       <div class="grid">${cells}</div>
-      <div class="legend"><span><i class="ok"></i>مكتمل بالكامل</span><span><i class="part"></i>جزئي</span><span><i class="miss"></i>فائت</span><span><i class="up"></i>قادم</span></div>
+      <div class="legend"><span><i class="ok"></i>مكتمل بالكامل</span><span><i class="part"></i>جزئي</span><span><i class="miss"></i>فائت (مؤجَّل)</span><span><i class="up"></i>قادم</span></div>
     </div>${cycles}`;
   } else {
     let periods = 0, pages = 0;
@@ -842,7 +868,7 @@ V.program = () => {
   </div>`;
 };
 const weightOf2 = (a, b) => META.prefixW[b] - META.prefixW[a - 1];
-A['restart-cycle'] = () => confirmSheet('ستنتهي الدورة الحالية اليوم وتبدأ دورة جديدة تشمل محفوظك الحالي. يبقى سجل ما أنجزته.', 'بدء دورة جديدة', () => { restartCycle(); closeSheet(true); toast('بدأت دورة جديدة'); go('home'); }, false);
+A['restart-cycle'] = () => confirmSheet('ستُلغى بقية الدورة الحالية وتبدأ دورة جديدة من اليوم تشمل محفوظك الحالي. يبقى سجل ما أنجزته.', 'بدء دورة جديدة', () => { restartCycle(); closeSheet(true); toast('بدأت دورة جديدة'); go('home'); }, false);
 A.scope = () => {
   const sel = new Set(S.settings.scope || []);
   let h = `<button class="mrow" data-act="scope-all">${S.settings.scope ? '' : icon('check')} الكل</button>`;

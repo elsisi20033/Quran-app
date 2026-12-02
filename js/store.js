@@ -166,20 +166,65 @@ export function buildCycle(start) {
 export const segWeight = (seg) => seg.reduce((t, [a, b]) => t + weightOf(a, b), 0);
 export const segParts = (seg) => rangesToSurahParts(seg);
 
-export function cycleFor(date) {
-  for (let i = S.cycles.length - 1; i >= 0; i--) {
-    const c = S.cycles[i];
-    const d = diffDays(c.start, date);
-    if (d >= 0 && d < c.days) return c;
-  }
-  return null;
+/* The review program is a queue: every day has 5 slots (الفجر … العشاء) that take the next
+   unfinished portions in order. A missed portion is not skipped: everything after it moves
+   one slot later (a whole missed day moves the cycle one day), and the next cycle starts in
+   the slot right after the last portion of the current one. */
+export function queue() {
+  const q = [];
+  for (const c of S.cycles) c.segs.forEach((seg, idx) => { if (seg.length) q.push({ cycle: c, idx, seg, key: `${c.n}:${idx}` }); });
+  return q;
 }
-export const cycleEnd = (c) => addDays(c.start, c.days - 1);
+const doneBefore = (q, date) => q.filter((x) => S.done[x.key] && S.done[x.key] < date).length;
+const firstStart = () => S.cycles[0]?.start;
 
-// graduate new items and roll over cycles. Call on startup / day change.
+// keep completed portions a prefix of the queue (older versions could leave gaps)
+function compactDone() {
+  const q = queue();
+  const dates = q.map((x) => S.done[x.key]).filter(Boolean).sort();
+  const want = {};
+  dates.forEach((d, i) => { want[q[i].key] = d; });
+  const same = Object.keys(want).length === Object.keys(S.done).length && Object.entries(want).every(([k, v]) => S.done[k] === v);
+  if (!same) { S.done = want; return true; }
+  return false;
+}
+
+export function cycleFor() { return currentCycle(); }
+export function currentCycle() {
+  const q = queue();
+  const next = q.find((x) => !S.done[x.key]);
+  return next ? next.cycle : S.cycles[S.cycles.length - 1] || null;
+}
+// where (date + period) a cycle ends if every slot from today on is completed
+export function cycleProjection(c) {
+  const q = queue();
+  const own = q.filter((x) => x.cycle === c);
+  if (!own.length) return null;
+  const last = own[own.length - 1];
+  if (S.done[last.key]) return { date: S.done[last.key], p: null, finished: true };
+  const t = today();
+  const base = doneBefore(q, t);
+  const pos = q.indexOf(last) - base;
+  return { date: addDays(t, Math.floor(pos / PERIODS)), p: pos % PERIODS, finished: false };
+}
+export const cycleEnd = (c) => cycleProjection(c)?.date || c.start;
+// how many portions the cycle is behind its original timetable (5 = one day)
+export function cycleLateSlots(c) {
+  const t = today();
+  const own = queue().filter((x) => x.cycle === c);
+  const doneEarlier = own.filter((x) => S.done[x.key] && S.done[x.key] < t).length;
+  const expected = Math.min(own.length, Math.max(0, diffDays(c.start, t)) * PERIODS);
+  return Math.max(0, expected - doneEarlier);
+}
+export function cycleCounts(c) {
+  const own = queue().filter((x) => x.cycle === c);
+  return { total: own.length, done: own.filter((x) => S.done[x.key]).length };
+}
+
+// graduate new items and make sure the queue holds today's slots. Call on startup / day change.
 export function tick() {
   const t = today();
-  let changed = false;
+  let changed = compactDone();
   const keep = [];
   for (const it of S.newItems) {
     if (diffDays(it.date, t) >= S.settings.newDays) {
@@ -189,52 +234,75 @@ export function tick() {
     } else keep.push(it);
   }
   S.newItems = keep;
-  const last = S.cycles[S.cycles.length - 1];
-  if (!last || diffDays(last.start, t) >= last.days) {
-    const start = last ? (diffDays(cycleEnd(last), t) > 0 ? t : addDays(cycleEnd(last), 1)) : t;
-    const c = buildCycle(start);
-    if (c) { S.cycles.push(c); changed = true; }
+  for (let guard = 0; guard < 3; guard++) {
+    const q = queue();
+    const left = q.filter((x) => !S.done[x.key]).length;
+    if (left >= PERIODS) break;
+    const c = buildCycle(t);
+    if (!c) break;
+    S.cycles.push(c);
+    changed = true;
   }
   if (changed) save();
 }
 export function restartCycle() {
-  const t = today();
-  const last = S.cycles[S.cycles.length - 1];
-  if (last && diffDays(last.start, t) < last.days) {
-    // shorten the current cycle so that it ends yesterday (keeps history)
-    last.days = Math.max(0, diffDays(last.start, t));
-    if (last.days === 0) {
-      S.cycles.pop();
-      for (const k of Object.keys(S.done)) if (k.startsWith(last.n + ':')) delete S.done[k];
-    }
-  }
-  const c = buildCycle(t);
+  // drop the unfinished portions of the program and start a new cycle today
+  for (const c of S.cycles) c.segs = c.segs.map((seg, idx) => (S.done[`${c.n}:${idx}`] ? seg : []));
+  S.cycles = S.cycles.filter((c) => c.segs.some((x) => x.length));
+  const c = buildCycle(today());
   if (c) S.cycles.push(c);
   save();
+  tick();
 }
 
+// The 5 slots of a day. Today and future days are scheduled from the queue; past days show what
+// was completed then, the rest of their slots marked as postponed.
 export function dayPeriods(date) {
-  const c = cycleFor(date);
-  if (!c) return null;
-  const d = diffDays(c.start, date);
-  const list = [];
-  for (let p = 0; p < c.periods; p++) {
-    const idx = d * c.periods + p;
-    const seg = c.segs[idx] || [];
-    list.push({ cycle: c, idx, p, seg, key: `${c.n}:${idx}`, done: !!S.done[`${c.n}:${idx}`], empty: !seg.length });
+  const start = firstStart();
+  if (!start || date < start) return null;
+  const q = queue();
+  const t = today();
+  if (date < t) {
+    const doneThen = q.filter((x) => S.done[x.key] === date);
+    const list = doneThen.map((x, p) => ({ ...x, p: Math.min(p, PERIODS - 1), done: true, empty: false }));
+    for (let p = list.length; p < PERIODS; p++) list.push({ p, seg: [], key: `past:${date}:${p}`, done: false, empty: false, postponed: true });
+    return list;
   }
-  return list;
+  const base = doneBefore(q, t) + PERIODS * diffDays(t, date);
+  const list = [];
+  for (let p = 0; p < PERIODS; p++) {
+    const x = q[base + p];
+    if (x) list.push({ ...x, p, done: !!S.done[x.key], empty: false });
+  }
+  return list.length ? list : null;
 }
 export function dayStatus(date) {
   const ps = dayPeriods(date);
   if (!ps) return null;
-  const real = ps.filter((x) => !x.empty);
-  if (!real.length) return null;
-  const n = real.filter((x) => x.done).length;
-  if (n === real.length) return 'done';
-  if (n > 0) return 'partial';
-  return date < today() ? 'missed' : 'upcoming';
+  const n = ps.filter((x) => x.done).length;
+  if (date >= today()) return n === ps.length ? 'done' : (date === today() && n ? 'partial' : 'upcoming');
+  if (n >= PERIODS) return 'done';
+  return n > 0 ? 'partial' : 'missed';
 }
+// portions must be completed in order; only the latest one can be undone
+export function toggleDone(key) {
+  const q = queue();
+  if (S.done[key]) {
+    const last = [...q].reverse().find((x) => S.done[x.key]);
+    if (!last || last.key !== key || S.done[key] !== today()) return 'not-last';
+    delete S.done[key];
+  } else {
+    const next = q.find((x) => !S.done[x.key]);
+    if (!next || next.key !== key) return 'out-of-order';
+    const todays = dayPeriods(today()) || [];
+    if (!todays.some((x) => x.key === key)) return 'not-today';
+    S.done[key] = today();
+  }
+  save();
+  tick();
+  return S.done[key] ? 'done' : 'undone';
+}
+
 export function mistakesIn(seg) {
   return S.mistakes.filter((m) => seg.some(([a, b]) => m.g >= a && m.g <= b)).length;
 }
