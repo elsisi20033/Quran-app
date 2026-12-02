@@ -349,3 +349,15 @@ input[type=range]::-moz-range-thumb { width: 54px; height: 36px; border-radius: 
 @media (min-width: 700px) {
   .hero { font-size: 48px; }
 }
+
+/* 1405H edition: lines laid out in em with exact spaces and stretched letters */
+.ed1405 .mlines { line-height: 1.8; }
+.ed1405 .mln { display: block; margin: 0 auto; white-space: nowrap; text-align: right; }
+.ed1405 .mln.mbism, .ed1405 .mln.mhdr { text-align: center; }
+.ed1405 .mln .w, .ed1405 .mln > span { display: inline-block; }
+.ed1405 .sp { display: inline-block; height: 1px; }
+.ed1405 .sp-n { width: .25em; }
+.ed1405 .mln.mhdr.old { color: var(--teal); border: 1.5px solid #2e6e64; border-radius: 12px; background: #0b1c19; box-sizing: border-box; width: auto !important; }
+.ed1405 .mpage.opening .mln, .mpage.ed1405.opening .mln { text-align: center; }
+.ayah-glyphs .old { font-size: 26px; line-height: 2.2; gap: 0 .3em; }
+.mushaf-pick .mp { text-align: right; cursor: pointer; padding: 0; color: inherit; }

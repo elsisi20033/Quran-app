@@ -1,14 +1,9 @@
 // Renders Madinah Mushaf pages (QCF4 glyph fonts, 15 lines) as DOM.
-import { META, loadPage, loadFont, fontFamily, glyph, ar, surahName, juzOfGid, quarterOfGid, firstGidOfPage, surahsOfPage } from './quran.js';
+import { META, EDITION, loadPage, loadFont, loadOldFont, OLD_FAMILY, featureCss, plainFeatures, fontFamily, glyph, ar, surahName, juzOfGid, quarterOfGid, firstGidOfPage, surahsOfPage } from './quran.js';
 
 const REF = 100; // reference font-size used for measuring
 
-export async function buildPage(p, counter = new Map()) {
-  const data = await loadPage(p);
-  const needed = new Set([data.f]);
-  for (const l of data.l) { if (l.h) needed.add(0); if (l.b) needed.add(l.f); }
-  await Promise.all([...needed].map(loadFont));
-
+function pageChrome(p, fam) {
   const page = document.createElement('div');
   page.className = 'mpage' + (p <= 2 ? ' opening' : '');
   page.dataset.p = p;
@@ -17,8 +12,63 @@ export async function buildPage(p, counter = new Map()) {
   const surahs = surahsOfPage(p);
   page.innerHTML = `
     <div class="mhead"><span class="mjuz">الجزء ${ar(juzOfGid(g0))}</span><span class="msurah">${surahName(surahs[surahs.length - 1])}</span></div>
-    <div class="mlines" style="font-family:${fontFamily(data.f)}"></div>
+    <div class="mlines" style="font-family:${fam}"></div>
     <div class="mfoot"><span>الحزب ${ar(Math.ceil(q / 4))}</span><span class="mpno">${ar(p)}</span></div>`;
+  return page;
+}
+
+const esc = (t) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+async function buildPage1405(p, counter) {
+  const [data] = await Promise.all([loadPage(p, '1405'), loadOldFont()]);
+  const page = pageChrome(p, `'${OLD_FAMILY}'`);
+  page.classList.add('ed1405');
+  const linesEl = page.querySelector('.mlines');
+  for (const l of data.l) {
+    const ln = document.createElement('div');
+    ln.className = 'mln';
+    const justified = l.k === 'text';
+    if (l.k === 'sura') ln.classList.add('mhdr', 'old');
+    if (l.k === 'bism') ln.classList.add('mbism');
+    const z = l.z || 1;
+    ln.style.cssText = `font-size:${z}em;width:${l.w / z}em;height:${1.8 / z}em;line-height:${1.8 / z}${l.x ? `;transform:scaleX(${l.x})` : ''}`;
+    let html = '';
+    l.t.forEach((tk, j) => {
+      const [g, t, text] = tk;
+      if (j > 0) {
+        if (justified) {
+          const w = l.s[j - 1];
+          html += w >= 0 ? `<span class="sp" style="width:${w}em"></span>` : `<span class="sp" style="margin-left:${w}em"></span>`;
+        } else html += '<span class="sp sp-n"> </span>';
+      }
+      const f = featureCss(justified ? tk[3] : plainFeatures(tk));
+      let st = f ? `font-feature-settings:${f};` : '';
+      if (justified && l.c && t !== 'e') {
+        st += `transform:scaleX(${l.c});`;
+        if (j === 0) st += 'transform-origin:right;';
+        else if (j === l.t.length - 1) st += 'transform-origin:left;';
+      }
+      if (g) {
+        let k = 0;
+        if (t === 'w') { k = (counter.get(g) || 0) + 1; counter.set(g, k); }
+        html += `<span class="w ${t}" data-g="${g}"${t === 'w' ? ` data-k="${k}"` : ''}${st ? ` style='${st}'` : ''}>${esc(text)}</span>`;
+      } else {
+        html += `<span${st ? ` style='${st}'` : ''}>${esc(text)}</span>`;
+      }
+    });
+    ln.innerHTML = html;
+    linesEl.appendChild(ln);
+  }
+  return page;
+}
+
+export async function buildPage(p, counter = new Map(), ed = EDITION) {
+  if (ed === '1405') return buildPage1405(p, counter);
+  const data = await loadPage(p, '1441');
+  const needed = new Set([data.f]);
+  for (const l of data.l) { if (l.h) needed.add(0); if (l.b) needed.add(l.f); }
+  await Promise.all([...needed].map(loadFont));
+
+  const page = pageChrome(p, fontFamily(data.f));
   const linesEl = page.querySelector('.mlines');
   for (const l of data.l) {
     const ln = document.createElement('div');
@@ -51,6 +101,13 @@ export function fitPage(page) {
   const linesEl = page.querySelector('.mlines');
   const avail = linesEl.clientWidth;
   if (!avail) return;
+  if (page.classList.contains('ed1405')) {
+    // every line is laid out in em against a 15.6282em page width
+    const fs = Math.min(avail / 15.75, 40);
+    linesEl.style.fontSize = fs.toFixed(2) + 'px';
+    page.style.setProperty('--fs', fs.toFixed(2) + 'px');
+    return;
+  }
   linesEl.style.fontSize = REF + 'px';
   linesEl.classList.add('measure');
   let max = 0;

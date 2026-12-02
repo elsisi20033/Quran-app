@@ -1,9 +1,9 @@
 // Offline support: app shell + page data (stale-while-revalidate), fonts & audio cache-first.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL = `shell-${VERSION}`;
 const DATA = 'data-v1';
 const FONTS = 'fonts-v1';
-const ASSETS = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/quran.js', 'js/store.js', 'js/ui.js', 'js/mushaf.js', 'data/meta.json', 'manifest.webmanifest', 'icons/icon.svg'];
+const ASSETS = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/quran.js', 'js/store.js', 'js/ui.js', 'js/mushaf.js', 'data/meta.json', 'data/1405/meta.json', 'fonts/oldmadina-qmh.woff2', 'manifest.webmanifest', 'icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
@@ -16,7 +16,7 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   if (/\.woff2$/.test(url.pathname) || url.hostname === 'fonts.gstatic.com') {
     e.respondWith(cacheFirst(e.request, FONTS));
-  } else if (url.origin === location.origin && url.pathname.includes('/data/pages/')) {
+  } else if (url.origin === location.origin && /\/data\/(\d+\/)?pages\//.test(url.pathname)) {
     e.respondWith(cacheFirst(e.request, DATA));
   } else if (url.origin === location.origin || url.hostname === 'fonts.googleapis.com') {
     e.respondWith(staleWhileRevalidate(e.request, SHELL));

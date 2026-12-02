@@ -1,4 +1,4 @@
-import { META, loadMeta, surahName, ayahCount, gid, fromGid, pageOf, ar, arNum, PERIOD_NAMES, partLabel, rangesToSurahParts, loadPage, loadFont, fontFamily, glyph, audioUrl, surahStartPage } from './quran.js';
+import { META, EDITION, EDITIONS, setEdition, loadOldFont, OLD_FAMILY, plainFeatures, featureCss, loadMeta, surahName, ayahCount, gid, fromGid, pageOf, ar, arNum, PERIOD_NAMES, partLabel, rangesToSurahParts, loadPage, loadFont, fontFamily, glyph, audioUrl, surahStartPage } from './quran.js';
 import { S, save, today, addDays, diffDays, keyOf, parseKey, tick, dayPeriods, dayStatus, segWeight, segParts, cycleFor, cycleEnd, mistakesIn, toggleMistake, hasMistake, activeNewItems, registerNew, knownStats, knownRangesGid, restartCycle, replaceState, resetAll, onChange } from './store.js';
 import { icon, esc, openSheet, closeSheet, sheetOpen, toast, stepper, toggle, confirmSheet } from './ui.js';
 import { buildPage, fitPage, decorate, applyHidden, pagesForRanges } from './mushaf.js';
@@ -658,6 +658,20 @@ V.mistakes.after = () => {
   });
 };
 async function ayahGlyphHtml(g) {
+  if (EDITION === '1405') {
+    const p = pageOf(g);
+    await loadOldFont();
+    let html = '';
+    for (const pp of p < 604 ? [p, p + 1] : [p]) {
+      const d = await loadPage(pp);
+      for (const l of d.l) for (const tk of l.t) {
+        if (tk[0] !== g) continue;
+        const f = featureCss(plainFeatures(tk));
+        html += `<span class="${tk[1] === 'e' ? 'e' : ''}"${f ? ` style='font-feature-settings:${f}'` : ''}>${esc(tk[2])}</span>`;
+      }
+    }
+    return `<span class="old" style="font-family:'${OLD_FAMILY}'">${html}</span>`;
+  }
   const p = pageOf(g);
   const pages = [p];
   if (p < 604) { const d2 = await loadPage(p + 1); if (d2.l.some((l) => l.c && l.a <= g && l.d.some((x) => l.a + x === g))) pages.push(p + 1); }
@@ -760,7 +774,7 @@ V.settings = () => {
     <div class="card list">
       ${row('program', 'cal', 'برنامجي', `دورة ${dayWord(S.settings.cycleDays)} · ${ar(Math.round(st.pages))} صفحة`)}
       ${row('known', 'list', 'معارفي', `${ar(st.surahs)} سورة · ${arNum(st.pct, 0)}٪ من القرآن`)}
-      ${row('display', 'book', 'نمط العرض', 'مصحف المدينة · وضع التلاوة')}
+      ${row('display', 'book', 'نمط العرض', `مصحف ${EDITIONS[S.settings.edition].name}`)}
       ${row('hifzset', 'brain', 'إعدادات الحفظ', `الجديد ${dayWord(S.settings.newDays)} · التسميع والاستماع`)}
     </div>
     <div class="card list">
@@ -772,7 +786,7 @@ V.settings = () => {
       <label class="srow"><span class="ricon">${icon('up')}</span><span class="grow"><b>استيراد نسخة احتياطية</b></span><input type="file" accept="application/json,.json" hidden data-act-change="import"></label>
       <button class="srow danger" data-act="reset-all"><span class="ricon">${icon('trash')}</span><span class="grow"><b>مسح كل البيانات</b></span></button>
     </div>
-    <p class="muted small center">البيانات محفوظة على جهازك فقط. خط المصحف: مصحف المدينة النبوية (مجمع الملك فهد)، والتلاوة من everyayah.com.</p>
+    <p class="muted small center">البيانات محفوظة على جهازك فقط. طبعة ١٤٤١هـ: خط مجمع الملك فهد. طبعة ١٤٠٥هـ: أسطر quran-madina-html وخط DigitalKhatt. التلاوة من everyayah.com.</p>
   </div>${tabbar('settings')}`;
 };
 A.export = () => {
@@ -928,7 +942,7 @@ V.display = () => {
   const s = S.settings;
   return `<div class="page-pad">${topbar('نمط العرض')}
     <h3 class="sub">حفص</h3>
-    <div class="mushaf-pick"><div class="mp on"><span class="okb">${icon('check')}</span><div class="mp-prev" id="mp-prev"></div><b>المدينة (١٤٤١هـ)</b><small>خط مجمع الملك فهد · ٦٠٤ صفحة</small></div></div>
+    <div class="mushaf-pick">${['1405', '1441'].map((e) => `<button class="mp ${s.edition === e ? 'on' : ''}" data-act="edition" data-e="${e}">${s.edition === e ? `<span class="okb">${icon('check')}</span>` : ''}<div class="mp-prev" data-prev="${e}"></div><b>${EDITIONS[e].name}</b><small>${EDITIONS[e].sub}</small></button>`).join('')}</div>
     <h3 class="sub">المراجعة</h3>
     <div class="card form">
       <div class="frow"><span><b>وضع التلاوة</b><small class="muted">إظهار أدوات التسجيل والمراجعة الذاتية في المصحف عند الضغط على الآية</small></span>${toggle('recitationMode', s.recitationMode)}</div>
@@ -938,8 +952,16 @@ V.display = () => {
   </div>`;
 };
 V.display.after = async () => {
-  const host = document.getElementById('mp-prev');
-  try { const pg = await buildPage(1); host.appendChild(pg); fitPage(pg); } catch (e) { host.textContent = ''; }
+  for (const host of document.querySelectorAll('[data-prev]')) {
+    try { const pg = await buildPage(1, new Map(), host.dataset.prev); if (!host.isConnected) return; host.appendChild(pg); fitPage(pg); } catch (e) { host.textContent = ''; }
+  }
+};
+A.edition = async (el) => {
+  const e = el.dataset.e;
+  if (e === S.settings.edition) return;
+  try { await setEdition(e); } catch (err) { toast('تعذّر تحميل الطبعة'); return; }
+  S.settings.edition = e; save(); rerender();
+  toast(`تم اختيار ${EDITIONS[e].name}`);
 };
 
 // hifz settings
@@ -1044,7 +1066,7 @@ let lastDay = null;
 setInterval(() => { const t = today(); if (lastDay && t !== lastDay && current?.path === 'home') render(); lastDay = t; }, 60000);
 onChange(() => {});
 
-loadMeta().then(() => { lastDay = today(); render(); }).catch(() => {
+loadMeta().then(() => setEdition(S.settings.edition)).then(() => { lastDay = today(); render(); }).catch(() => {
   app.innerHTML = '<div class="loading err">تعذّر تحميل البيانات.</div>';
 });
 

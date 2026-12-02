@@ -8,10 +8,29 @@ const FONT_CDNS = [
 
 export const PERIOD_NAMES = ['الفجر', 'الظهر', 'العصر', 'المغرب', 'العشاء'];
 
+export let EDITION = '1441';
+export const EDITIONS = {
+  1441: { name: 'المدينة (١٤٤١هـ)', sub: 'خط مجمع الملك فهد · الإصدار الحديث' },
+  1405: { name: 'المدينة (١٤٠٥هـ)', sub: 'الإصدار القديم · خط مشكول مطابق للأسطر' },
+};
+const edMeta = {};
+export async function setEdition(e) {
+  if (!EDITIONS[e]) e = '1441';
+  if (!edMeta[e]) {
+    if (e === '1441') edMeta[e] = { ayahPage: META.ayahPage1441, ayahWords: META.ayahWords1441 };
+    else edMeta[e] = await (await fetch(`data/${e}/meta.json`)).json();
+  }
+  META.ayahPage = edMeta[e].ayahPage;
+  META.ayahWords = edMeta[e].ayahWords;
+  EDITION = e;
+}
+
 export async function loadMeta() {
   if (META) return META;
   const r = await fetch('data/meta.json');
   META = await r.json();
+  META.ayahPage1441 = META.ayahPage;
+  META.ayahWords1441 = META.ayahWords;
   META.total = META.offsets[114];
   // prefix sums of weights for fast range weights
   const pw = new Float64Array(META.total + 1);
@@ -71,15 +90,38 @@ export function arNum(n, digits = 1) {
 }
 
 const pageCache = new Map();
-export function loadPage(p) {
-  if (!pageCache.has(p)) {
-    pageCache.set(p, fetch(`data/pages/${p}.json`).then((r) => {
+export function loadPage(p, ed = EDITION) {
+  const key = ed + ':' + p;
+  if (!pageCache.has(key)) {
+    const url = ed === '1441' ? `data/pages/${p}.json` : `data/${ed}/pages/${p}.json`;
+    pageCache.set(key, fetch(url).then((r) => {
       if (!r.ok) throw new Error('page ' + p);
       return r.json();
-    }).catch((e) => { pageCache.delete(p); throw e; }));
+    }).catch((e) => { pageCache.delete(key); throw e; }));
   }
-  return pageCache.get(p);
+  return pageCache.get(key);
 }
+
+// 1405H: DigitalKhatt-based font (OFL) bundled with the app
+let oldFont = null;
+export const OLD_FAMILY = 'QMH Old Madina';
+export function loadOldFont() {
+  if (!oldFont) {
+    const ff = new FontFace(OLD_FAMILY, 'url(fonts/oldmadina-qmh.woff2) format("woff2")', { display: 'block' });
+    oldFont = ff.load().then((f) => { document.fonts.add(f); return OLD_FAMILY; }).catch((e) => { oldFont = null; throw e; });
+  }
+  return oldFont;
+}
+// "jp04=3,z12k" -> '"q043", "z12k"' (on/off twins of the font's stretch alternates)
+export function featureCss(f) {
+  if (!f) return '';
+  return f.split(',').filter(Boolean).map((kv) => {
+    const [k, v] = kv.split('=');
+    if (k.slice(0, 2) !== 'jp') return `"${k}"`;
+    return `"q${k.slice(2)}${Number(v || 1).toString(36)}"`;
+  }).join(', ');
+}
+export const plainFeatures = (tk) => (tk[4] !== undefined ? tk[4] : (tk[3] || '').split(',').filter((t) => t[0] === 'z').join(','));
 
 const fontCache = new Map();
 export const fontFamily = (n) => (n === 0 ? 'QCF4_QBSML' : 'QCF4_' + String(n).padStart(2, '0'));

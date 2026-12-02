@@ -17,6 +17,7 @@ export const DEFAULTS = {
   ayahRepeat: 1,
   rangeRepeat: 3,
   hijriFirst: true,
+  edition: '1441',
 };
 
 function fresh() {
