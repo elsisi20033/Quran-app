@@ -432,3 +432,21 @@ button:active:not(:disabled), a.card:active, a.btn:active, .srow:active { transf
 .pages.paged > .loading { flex: 1; }
 .pgind { position: fixed; top: calc(14px + env(safe-area-inset-top, 0)); left: 50%; transform: translateX(-50%); background: rgba(44,44,46,.92); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); padding: 8px 16px; border-radius: 20px; font-size: 14px; color: #d1d1d6; z-index: 14; white-space: nowrap; }
 .pgind:empty { display: none; }
+
+/* ---------- a calm colour for each period ---------- */
+.pc0 { --lav: #b3a6f2; --lav-card: #1c1a2e; --lav-mid: #2c2846; } /* الفجر: لافندر الفجر */
+.pc1 { --lav: #8ccbe8; --lav-card: #11222c; --lav-mid: #1c3442; } /* الظهر: سماء صافية */
+.pc2 { --lav: #e6c27e; --lav-card: #262014; --lav-mid: #3a3020; } /* العصر: رملي دافئ */
+.pc3 { --lav: #eba79c; --lav-card: #2a1a19; --lav-mid: #3e2725; } /* المغرب: وردي الغروب */
+.pc4 { --lav: #93d0b4; --lav-card: #12231c; --lav-mid: #1d362b; } /* العشاء: أخضر هادئ */
+.circ { background: var(--lav-mid, #2c2945); border-color: color-mix(in srgb, var(--lav) 25%, transparent); color: var(--lav); }
+.pill.lav { background: var(--lav-mid, #2b2840); }
+.btn.lav { color: #16151d; }
+.rv-news { border-top-color: var(--lav-mid, #2c2a40); }
+.prow.iscur { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--lav) 45%, transparent); }
+.prow.iscur b { color: var(--lav); }
+.prow .diamond.cur { background: var(--lav-mid); }
+.sheet[class*="pc"] .parts { color: var(--lav); }
+.done-sheet[class*="pc"] .okc { background: var(--lav-mid); color: var(--lav); }
+.dots i.c { background: var(--lav); }
+.reader .w, .mlines { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

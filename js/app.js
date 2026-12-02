@@ -144,9 +144,9 @@ V.home = () => {
     const newRows = past ? '' : groupNew(news).map((g) => newRow(g, d)).join('');
     const watermark = cur && !past ? `<span class="wm">${PERIOD_NAMES[cur.p]}</span>` : '';
     const remainingW = real.filter((p) => !p.done).reduce((s, p) => s + segWeight(p.seg), 0);
-    reviewHtml = `<div class="card review">${watermark}<div class="rv-main">${main}</div>${newRows ? `<div class="rv-news">${newRows}</div>` : ''}</div>
+    reviewHtml = `<div class="card review ${cur && !past ? `pc${cur.p}` : ''}">${watermark}<div class="rv-main">${main}</div>${newRows ? `<div class="rv-news">${newRows}</div>` : ''}</div>
       <button class="card daybar" data-act="daily">
-        <span class="dots">${periods.map((p) => `<i class="${p.done ? 'd' : ''} ${cur && !past && p.key === cur.key ? 'c' : ''} ${p.postponed ? 'x' : ''}"></i>`).join('')}</span>
+        <span class="dots">${periods.map((p) => `<i class="pc${p.p} ${p.done ? 'd' : ''} ${cur && !past && p.key === cur.key ? 'c' : ''} ${p.postponed ? 'x' : ''}"></i>`).join('')}</span>
         <span class="muted">${past ? 'تفاصيل اليوم' : remainingW > 0 ? `تبقّى ${pagesLabel(remainingW)} ص ${d === t ? 'اليوم' : ''}` : 'اكتملت الفترات'}</span>
         ${icon('chevL')}
       </button>`;
@@ -278,7 +278,7 @@ A.daily = () => {
     const isCur = !p.done && firstOpen;
     if (!p.done) firstOpen = false;
     const mis = mistakesIn(p.seg);
-    return `<button class="card prow ${locked ? 'locked' : ''} ${p.done ? 'isdone' : ''}" data-act="${locked ? 'locked' : 'period-menu'}" data-key="${p.key}">
+    return `<button class="card prow pc${p.p} ${locked ? 'locked' : ''} ${p.done ? 'isdone' : ''} ${isCur ? 'iscur' : ''}" data-act="${locked ? 'locked' : 'period-menu'}" data-key="${p.key}">
       <span class="diamond ${isCur ? 'cur' : ''}">${p.done ? icon('check') : locked ? icon('lock') : '<i></i>'}</span>
       <span class="grow"><b>${PERIOD_NAMES[p.p]}</b><small>${segFirstLast(p.seg)}</small></span>
       <span class="pcol">${isCur ? '<span class="pill lav">للمراجعة</span>' : ''}${p.done ? '<span class="pill teal">مكتملة</span>' : ''}${mis ? `<span class="pill red">${icon('alertC')} ${ar(mis)}</span>` : ''}<small class="muted">${pagesLabel(segWeight(p.seg))} ص</small></span>
@@ -301,7 +301,7 @@ A['period-menu'] = (el) => {
     <div class="two">
       <button class="btn ghost" data-act="open-seg" data-key="${k}" data-mode="test">${icon('brain')} تسميع ذاتي</button>
       <button class="btn ghost" data-act="open-seg" data-key="${k}" data-mode="read">${icon('book')} قراءة في المصحف</button>
-    </div>`, { title: PERIOD_NAMES[p.p] });
+    </div>`, { title: PERIOD_NAMES[p.p], cls: `pc${p.p}` });
 };
 
 /* ================= reader (mushaf) ================= */
@@ -319,7 +319,7 @@ V.mushaf.after = () => readerAfter();
 V.reader = (q) => {
   const sb = segByKey(q.key || '');
   if (!sb) return readerShell({ mode: 'browse', page: S.lastPage || 1 });
-  return readerShell({ mode: q.mode === 'test' ? 'test' : 'read', key: q.key, seg: sb.seg, title: PERIOD_NAMES[sb.p] });
+  return readerShell({ mode: q.mode === 'test' ? 'test' : 'read', key: q.key, seg: sb.seg, title: PERIOD_NAMES[sb.p], p: sb.p });
 };
 V.reader.after = () => readerAfter();
 V.mistake = (q) => readerShell({ mode: 'browse', page: pageOf(+q.g), focus: +q.g });
@@ -350,7 +350,7 @@ function readerShell(opts) {
       <button class="fab" data-act="pg" data-d="-1" aria-label="الصفحة السابقة">${icon('chevR')}</button>
     </div>`;
   }
-  return `<div class="reader ${opts.mode}">
+  return `<div class="reader ${opts.mode} ${opts.p !== undefined ? `pc${opts.p}` : ''}">
     ${isBrowse ? '' : `<button class="cbtn close" data-act="back" aria-label="إغلاق">${icon('x')}</button>`}
     ${!isBrowse && S.settings.pageFlip ? '<div class="pgind" id="pgind"></div>' : ''}
     <div class="pages ${!isBrowse && S.settings.pageFlip ? 'paged' : ''}" id="pages"><div class="loading">جارٍ تحميل المصحف…</div></div>
@@ -528,7 +528,7 @@ A['t-all'] = () => { R.revealed = R.list.length; closeSheet(); refreshReader(); 
 A['t-restart'] = () => { R.revealed = 1; R.hint = 0; closeSheet(); refreshReader(); window.scrollTo({ top: 0 }); };
 A['t-jump'] = () => A['t-menu']();
 function finishTest() {
-  setTimeout(() => openSheet(`<div class="done-sheet"><span class="okc">${icon('check')}</span><h2>أحسنت!</h2>
+  setTimeout(() => openSheet(`<div class="done-sheet ${R.p !== undefined ? `pc${R.p}` : ''}"><span class="okc">${icon('check')}</span><h2>أحسنت!</h2>
     ${R.sessionMistakes ? `<p class="muted">سجّلت ${ar(R.sessionMistakes)} ${R.sessionMistakes === 1 ? 'خطأ' : 'أخطاء'} في هذا التسميع.</p>` : ''}
     ${S.done[R.key] ? '' : `<button class="btn lav wide" data-act="seg-done" data-key="${R.key}">${icon('check')} تحديد الفترة كمكتملة</button>`}
     <button class="btn primary wide" data-act="back">رجوع</button></div>`), 250);
@@ -851,7 +851,7 @@ function dayDetails(k) {
     range = `<div class="dd-range"><small class="muted">${k < t ? 'ما رُوجع' : 'أوراد اليوم'}</small>
       <div>من <b>${surahName(s1)} ${ar(a1)}</b> إلى <b>${surahName(s2)} ${ar(a2)}</b></div><small class="muted">${pagesLabel(w)} صفحة</small></div>`;
   }
-  const rows = ps.map((p) => `<div class="dd-row ${p.done ? 'ok' : ''} ${p.postponed ? 'post' : ''}"><span class="dd-p">${PERIOD_NAMES[p.p]}</span>
+  const rows = ps.map((p) => `<div class="dd-row pc${p.p} ${p.done ? 'ok' : ''} ${p.postponed ? 'post' : ''}"><span class="dd-p">${PERIOD_NAMES[p.p]}</span>
     <span class="grow">${p.postponed ? 'أُجِّل إلى الفترة التالية' : segFirstLast(p.seg)}</span>${p.done ? icon('check') : p.postponed ? icon('undo') : ''}</div>`).join('');
   const note = k > t ? '<small class="muted">تقديرية: تتأخر إذا فات ورد قبلها.</small>' : '';
   return `<div class="card dday">${head}<span class="pill ${stLabel[0]}">${stLabel[1]}</span></div>${range}${rows}${note}</div>`;
@@ -1281,7 +1281,36 @@ const IN = {
   cycleDays: (v) => { S.settings.cycleDays = +v; save(); },
 };
 
+// long press on an ayah in the Mushaf adds it to (or removes it from) the mistakes
+let lp = null, lpFired = false;
+document.addEventListener('pointerdown', (e) => {
+  const w = e.target.closest('.reader .w');
+  if (!w) return;
+  lpFired = false;
+  const x = e.clientX, y = e.clientY;
+  clearTimeout(lp?.t);
+  lp = { x, y, w, t: setTimeout(() => {
+    const g = +w.dataset.g;
+    lpFired = true;
+    const added = toggleMistake(g);
+    if (R && R.mode === 'test') R.sessionMistakes = Math.max(0, R.sessionMistakes + (added ? 1 : -1));
+    try { navigator.vibrate && navigator.vibrate(25); } catch (err) { /* unsupported */ }
+    closeSheet(true);
+    refreshReader();
+    const [s1, a1] = fromGid(g);
+    toast(`${added ? 'أُضيفت إلى أخطائي' : 'أُزيلت من أخطائي'}: ${surahName(s1)} ${ar(a1)}`);
+  }, 550) };
+});
+const cancelLp = (e) => {
+  if (!lp) return;
+  if (e.type === 'pointermove' && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) < 10) return;
+  clearTimeout(lp.t); lp = null;
+};
+['pointerup', 'pointercancel', 'pointermove'].forEach((t) => document.addEventListener(t, cancelLp, { passive: true }));
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('.reader .w')) e.preventDefault(); });
+
 document.addEventListener('click', (e) => {
+  if (lpFired && e.target.closest('.reader .w')) { lpFired = false; e.preventDefault(); return; }
   const w = e.target.closest('.reader .w');
   if (w && !e.target.closest('[data-act]')) { onWordTap(w); return; }
   const el = e.target.closest('[data-act]');
