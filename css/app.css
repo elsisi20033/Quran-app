@@ -21,7 +21,7 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { overflow-x: hidden; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
-body { font-family: 'IBM Plex Sans Arabic', system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif; font-size: 16px; line-height: 1.5; min-height: 100vh; overflow-x: hidden; }
+body { font-family: -apple-system, 'SF Arabic', BlinkMacSystemFont, 'Noto Sans Arabic', system-ui, 'Segoe UI', Tahoma, sans-serif; font-size: 16px; line-height: 1.5; min-height: 100vh; overflow-x: hidden; }
 a { color: inherit; text-decoration: none; }
 button, select, input { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
