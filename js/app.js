@@ -1,4 +1,4 @@
-import { META, EDITION, EDITIONS, setEdition, loadOldFont, OLD_FAMILY, plainFeatures, featureCss, loadMeta, surahName, ayahCount, gid, fromGid, pageOf, ar, arNum, PERIOD_NAMES, partLabel, rangesToSurahParts, loadPage, loadFont, fontFamily, glyph, audioUrl, surahStartPage } from './quran.js';
+import { firstGidOfPage, META, EDITION, EDITIONS, setEdition, loadOldFont, OLD_FAMILY, plainFeatures, featureCss, loadMeta, surahName, ayahCount, gid, fromGid, pageOf, ar, arNum, PERIOD_NAMES, partLabel, rangesToSurahParts, loadPage, loadFont, fontFamily, glyph, audioUrl, surahStartPage } from './quran.js';
 import { S, save, today, addDays, diffDays, keyOf, parseKey, tick, dayPeriods, dayStatus, segWeight, segParts, cycleFor, cycleEnd, cycleProjection, cycleCounts, cycleLateSlots, currentCycle, toggleDone, mistakesIn, toggleMistake, hasMistake, activeNewItems, registerNew, knownStats, knownRangesGid, restartCycle, replaceState, resetAll, onChange } from './store.js';
 import { icon, esc, openSheet, closeSheet, sheetOpen, toast, stepper, toggle, confirmSheet } from './ui.js';
 import { buildPage, fitPage, decorate, applyHidden, pagesForRanges } from './mushaf.js';
@@ -863,12 +863,24 @@ V.program = () => {
       <label class="frow"><span>تغيير اليوم</span><select data-act-change="dayStartHour">${hours.join('')}</select></label>
     </div>
     <p class="muted small">قدّر متوسط الوقت لمراجعة صفحة واحدة لعرض الوقت المقدّر لكل فترة. سيتم إعادة تعيين يوم المراجعة في هذه الساعة؛ مثلًا إذا اخترت ٠٤:٠٠ فما تراجعه بعد منتصف الليل يُحسب لليوم السابق.</p>
-    <div class="card"><button class="mrow" data-act="restart-cycle">${icon('undo')} بدء دورة جديدة من اليوم بالإعدادات الحالية</button></div>
+    <h3 class="sub">بدء دورة جديدة</h3>
+    <div class="card form">
+      <label class="frow"><span><b>البداية من صفحة</b><small class="muted">اتركها فارغة للبدء من أول محفوظك. تُكمل الدورة إلى آخر المحفوظ ثم تعود لأوله.</small></span>
+        <input type="number" id="from-page" min="1" max="604" inputmode="numeric" placeholder="١" style="width:96px;text-align:center"></label>
+      <button class="mrow" data-act="restart-cycle">${icon('undo')} بدء دورة جديدة من فجر اليوم</button>
+    </div>
     <p class="muted small">تُطبَّق مدة الدورة والنطاق على الدورة القادمة تلقائيًا، أو فورًا عند بدء دورة جديدة.</p>
   </div>`;
 };
 const weightOf2 = (a, b) => META.prefixW[b] - META.prefixW[a - 1];
-A['restart-cycle'] = () => confirmSheet('ستُلغى بقية الدورة الحالية وتبدأ دورة جديدة من اليوم تشمل محفوظك الحالي. يبقى سجل ما أنجزته.', 'بدء دورة جديدة', () => { restartCycle(); closeSheet(true); toast('بدأت دورة جديدة'); go('home'); }, false);
+A['restart-cycle'] = () => {
+  const raw = (document.getElementById('from-page')?.value || '').trim();
+  const pg = raw ? +raw : 0;
+  if (raw && !(pg >= 1 && pg <= 604)) { toast('رقم صفحة غير صحيح'); return; }
+  const fromG = pg ? firstGidOfPage(pg) : null;
+  const where = pg ? ` تبدأ من صفحة ${ar(pg)} (${surahName(fromGid(fromG)[0])} ${ar(fromGid(fromG)[1])})` : '';
+  confirmSheet(`ستُلغى بقية الدورة الحالية وتبدأ دورة جديدة من فجر اليوم${where} تشمل محفوظك الحالي. يبقى سجل ما أنجزته.`, 'بدء دورة جديدة', () => { restartCycle(fromG); closeSheet(true); toast('بدأت دورة جديدة'); go('home'); }, false);
+};
 A.scope = () => {
   const sel = new Set(S.settings.scope || []);
   let h = `<button class="mrow" data-act="scope-all">${S.settings.scope ? '' : icon('check')} الكل</button>`;

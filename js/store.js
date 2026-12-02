@@ -122,10 +122,20 @@ function seededShuffle(arr, seed) {
   for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
   return arr;
 }
-export function buildCycle(start) {
+export function buildCycle(start, fromG = null) {
   const days = S.settings.cycleDays;
   let ranges = knownRangesGid();
   if (!ranges.length) return null;
+  if (fromG && !S.settings.randomOrder) {
+    // start the cycle at a given position (e.g. a page) and wrap around to the beginning
+    const after = [], before = [];
+    for (const [a, b] of ranges) {
+      if (b < fromG) before.push([a, b]);
+      else if (a >= fromG) after.push([a, b]);
+      else { before.push([a, fromG - 1]); after.push([fromG, b]); }
+    }
+    ranges = [...after, ...before];
+  }
   if (S.settings.randomOrder) {
     // split by surah blocks then shuffle the blocks; ayah order inside each block is kept
     const blocks = [];
@@ -245,11 +255,11 @@ export function tick() {
   }
   if (changed) save();
 }
-export function restartCycle() {
+export function restartCycle(fromG = null) {
   // drop the unfinished portions of the program and start a new cycle today
   for (const c of S.cycles) c.segs = c.segs.map((seg, idx) => (S.done[`${c.n}:${idx}`] ? seg : []));
   S.cycles = S.cycles.filter((c) => c.segs.some((x) => x.length));
-  const c = buildCycle(today());
+  const c = buildCycle(today(), fromG);
   if (c) S.cycles.push(c);
   save();
   tick();
