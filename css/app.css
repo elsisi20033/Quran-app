@@ -382,3 +382,4 @@ input[type=range]::-moz-range-thumb { width: 54px; height: 36px; border-radius: 
 .dd-row.ok .ic { color: var(--teal); width: 18px; height: 18px; }
 .dd-row.post { color: var(--red); }
 .dd-row.post .ic { width: 18px; height: 18px; }
+.dd-range .link { margin-top: 6px; font-size: 14px; }

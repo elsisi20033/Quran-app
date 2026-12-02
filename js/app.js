@@ -1,4 +1,4 @@
-import { firstGidOfPage, META, EDITION, EDITIONS, setEdition, loadOldFont, OLD_FAMILY, plainFeatures, featureCss, loadMeta, surahName, ayahCount, gid, fromGid, pageOf, ar, arNum, PERIOD_NAMES, partLabel, rangesToSurahParts, loadPage, loadFont, fontFamily, glyph, audioUrl, surahStartPage } from './quran.js';
+import { firstGidOfPage, quarterOfGid, META, EDITION, EDITIONS, setEdition, loadOldFont, OLD_FAMILY, plainFeatures, featureCss, loadMeta, surahName, ayahCount, gid, fromGid, pageOf, ar, arNum, PERIOD_NAMES, partLabel, rangesToSurahParts, loadPage, loadFont, fontFamily, glyph, audioUrl, surahStartPage } from './quran.js';
 import { S, save, today, addDays, diffDays, keyOf, parseKey, tick, dayPeriods, dayStatus, segWeight, segParts, cycleFor, cycleEnd, cycleProjection, cycleCounts, cycleLateSlots, currentCycle, toggleDone, mistakesIn, toggleMistake, hasMistake, isKnownGid, activeNewItems, registerNew, knownStats, knownRangesGid, restartCycle, replaceState, resetAll, onChange } from './store.js';
 import { icon, esc, openSheet, closeSheet, sheetOpen, toast, stepper, toggle, confirmSheet } from './ui.js';
 import { buildPage, fitPage, decorate, applyHidden, pagesForRanges } from './mushaf.js';
@@ -152,7 +152,8 @@ V.home = () => {
   let memRow;
   if (S.plan) {
     const pl = S.plan;
-    const goal = pl.daily ? `اليوم: ${surahName(pl.s)} ${ar(pl.next)}-${ar(Math.min(ayahCount(pl.s), pl.next + pl.daily - 1))}` : 'احفظ اليوم ما تشاء';
+    const pg = planGoal(pl);
+    const goal = pg ? `اليوم: ${pl.unit === 'rub' ? `${quarterWord(pl.daily)} · ` : ''}${gRangeLabel(pg[0], pg[1])}` : 'احفظ اليوم ما تشاء';
     memRow = `<div class="card row-card">
       <span class="ricon teal">${icon('book')}</span>
       <a class="grow" href="#/register"><b>${pl.paused ? 'الخطة متوقفة مؤقتًا' : `ابتداءً من ${surahName(pl.s)} ${ar(pl.next)}`}</b><small class="muted">${pl.paused ? 'استأنفها من صفحة الخطة' : goal}</small></a>
@@ -547,7 +548,8 @@ V.hifz = () => {
     const pct = Math.round(((pl.next - 1) / ayahCount(pl.s)) * 100);
     planCard = `<a class="card plan" href="#/plan">
       <div class="row"><b>القرآن · ${surahName(pl.s)}</b>${pl.paused ? '<span class="pill gold">متوقفة</span>' : '<span class="pill teal">نشطة</span>'}${icon('chevL')}</div>
-      <div class="muted">الاستئناف من ${surahName(pl.s)} ${ar(pl.next)} · ${pl.daily ? `${ayahWord(pl.daily)} يوميًا` : 'حرّ · على راحتك'}</div>
+      <div class="muted">الاستئناف من ${surahName(pl.s)} ${ar(pl.next)} · ${planDailyLabel(pl)}</div>
+      ${pl.unit === 'rub' ? `<small class="muted">${rubLabel(quarterOfGid(gid(pl.s, Math.min(pl.next, ayahCount(pl.s)))))}</small>` : ''}
       <div class="bar"><i style="width:${pct}%"></i></div>
       <small class="muted">السورة الحالية ${ar(pl.next - 1)}/${ar(ayahCount(pl.s))} آية</small>
     </a>`;
@@ -584,6 +586,25 @@ A.how = () => openSheet(`<p class="muted">كل مقطع تحفظه يمرّ بث
   <div class="stage gray"><b>٣ · القديم</b><p>تنضم الآيات إلى محفوظك وإلى برنامج مراجعتك من الدورة القادمة، وتوزَّع على أيام الدورة وفتراتها الخمس.</p></div>
   <h3 class="sub">يوم في التبويب</h3><p class="muted">تعرض الرئيسية «الحفظ» ثم «للمراجعة» بهذا الترتيب: الفترة الحالية، ثم الجديد، ثم بقية فترات اليوم.</p>`, { title: 'كيف يعمل الحفظ' });
 
+/* quarters (أرباع الحزب) */
+const RUB_NAMES = ['الأول', 'الثاني', 'الثالث', 'الرابع'];
+const qStart = (q) => META.quarters[q - 1];
+const qEnd = (q) => META.quarters[q] - 1;
+const rubLabel = (q) => `الحزب ${ar(Math.ceil(q / 4))} · الربع ${RUB_NAMES[(q - 1) % 4]}`;
+const quarterWord = (n) => (n === 1 ? 'ربع' : n === 2 ? 'ربعان' : n === 4 ? 'حزب (٤ أرباع)' : n === 8 ? 'جزء من الحزبين (٨ أرباع)' : `${ar(n)} أرباع`);
+function gRangeLabel(g1, g2) {
+  const [s1, a1] = fromGid(g1), [s2, a2] = fromGid(g2);
+  return s1 === s2 ? `${surahName(s1)} ${ar(a1)}–${ar(a2)}` : `${surahName(s1)} ${ar(a1)} ← ${surahName(s2)} ${ar(a2)}`;
+}
+// today's suggested portion of a plan as [g1, g2], or null when free
+function planGoal(pl) {
+  if (!pl || !pl.daily) return null;
+  const g1 = gid(pl.s, Math.min(pl.next, ayahCount(pl.s)));
+  if (pl.unit === 'rub') return [g1, qEnd(Math.min(240, quarterOfGid(g1) + pl.daily - 1))];
+  return [g1, Math.min(gid(pl.s, ayahCount(pl.s)), g1 + pl.daily - 1)];
+}
+const planDailyLabel = (pl) => (!pl.daily ? 'حرّ · على راحتك' : pl.unit === 'rub' ? `${quarterWord(pl.daily)} يوميًا` : `${ayahWord(pl.daily)} يوميًا`);
+
 // first ayah after everything memorized (old + new); if that is past An-Nas, the first gap
 function nextToMemorize() {
   const have = (g) => isKnownGid(g) || S.newItems.some((it) => g >= gid(it.s, it.a) && g <= gid(it.s, it.b));
@@ -599,7 +620,7 @@ function nextToMemorize() {
 let planForm = null;
 V.plan = () => {
   const pl = S.plan;
-  if (!planForm) { const [ns, na] = nextToMemorize(); planForm = pl ? { ...pl } : { s: ns, next: na, daily: 0, paused: false, dir: 1 }; }
+  if (!planForm) { const [ns, na] = nextToMemorize(); planForm = pl ? { unit: 'ayah', ...pl } : { s: ns, next: na, daily: 0, paused: false, dir: 1, unit: 'ayah' }; }
   const f = planForm;
   return `<div class="page-pad">${topbar(pl ? `القرآن · ${surahName(f.s)}` : 'خطة حفظ جديدة')}
     <div class="card form">
@@ -609,12 +630,14 @@ V.plan = () => {
       <div class="frow"><span>اتجاه الحفظ بعد ختم السورة</span>
         <select data-act-change="plan-dir"><option value="1" ${f.dir !== -1 ? 'selected' : ''}>السورة التالية</option><option value="-1" ${f.dir === -1 ? 'selected' : ''}>السورة السابقة (من جزء عمّ)</option></select></div>
     </div>
-    <div class="card"><div class="frow"><span>السورة الحالية</span><span class="muted">${ar(f.next - 1)}/${ar(ayahCount(f.s))} آية</span></div></div>
-    <h3 class="sub">عدد الآيات يوميًا</h3>
+    <div class="card form"><div class="frow"><span>السورة الحالية</span><span class="muted">${ar(f.next - 1)}/${ar(ayahCount(f.s))} آية</span></div>
+      <div class="frow"><span>الربع الحالي</span><span class="muted">${rubLabel(quarterOfGid(gid(f.s, Math.min(f.next, ayahCount(f.s)))))}</span></div></div>
+    <h3 class="sub">مقدار الحفظ اليومي</h3>
+    <div class="seg"><button class="${f.unit !== 'rub' ? 'on' : ''}" data-act="plan-unit" data-u="ayah">بالآيات</button><button class="${f.unit === 'rub' ? 'on' : ''}" data-act="plan-unit" data-u="rub">بالأرباع</button></div>
     <div class="card slider-card">
-      <div class="sv">${f.daily ? ayahWord(f.daily) : 'حرّ · على راحتك'}</div>
-      <small class="muted">${f.daily ? 'يقترح عليك التطبيق هذا القدر كل يوم.' : 'احفظ كل يوم ما تشاء. في المصحف تُضاف الآية التالية مع تكرارك.'}</small>
-      <input type="range" min="0" max="30" value="${f.daily}" data-act-input="plan-daily" style="--v:${(f.daily / 30) * 100}%">
+      <div class="sv">${f.daily ? (f.unit === 'rub' ? quarterWord(f.daily) : ayahWord(f.daily)) : 'حرّ · على راحتك'}</div>
+      <small class="muted">${f.daily ? (f.unit === 'rub' ? `اليوم: ${gRangeLabel(...planGoal(f))}. يكتمل الربع الحالي ثم ما بعده.` : 'يقترح عليك التطبيق هذا القدر كل يوم.') : 'احفظ كل يوم ما تشاء. في المصحف تُضاف الآية التالية مع تكرارك.'}</small>
+      <input type="range" min="0" max="${f.unit === 'rub' ? 8 : 30}" value="${f.daily}" data-act-input="plan-daily" style="--v:${(f.daily / (f.unit === 'rub' ? 8 : 30)) * 100}%">
     </div>
     <button class="btn primary wide" data-act="plan-save">حفظ الخطة</button>
     ${pl ? `<div class="card"><button class="mrow" data-act="plan-pause">${pl.paused ? 'استئناف الخطة' : 'إيقاف الخطة مؤقتًا'}</button>
@@ -622,6 +645,7 @@ V.plan = () => {
   </div>`;
 };
 V.plan.after = () => {};
+A['plan-unit'] = (el) => { planForm.unit = el.dataset.u; planForm.daily = el.dataset.u === 'rub' ? (planForm.daily ? 1 : 0) : (planForm.daily ? 5 : 0); rerender(); };
 A['plan-save'] = () => { S.plan = { ...planForm }; planForm = null; save(); toast('حُفظت الخطة'); go('hifz'); };
 A['plan-pause'] = () => { S.plan.paused = !S.plan.paused; planForm = null; save(); rerender(); };
 A['plan-del'] = () => confirmSheet('حذف خطة الحفظ؟ لن يُحذف ما سجّلته.', 'حذف الخطة', () => { S.plan = null; planForm = null; save(); closeSheet(true); go('hifz'); });
@@ -631,34 +655,69 @@ let regForm = null;
 V.register = () => {
   if (!regForm) {
     const pl = S.plan && !S.plan.paused ? S.plan : null;
-    const [s, a] = pl ? [pl.s, pl.next] : nextToMemorize();
-    const b = pl && pl.daily ? Math.min(ayahCount(s), a + pl.daily - 1) : ayahCount(s);
-    regForm = { s, a, b, off: 0, pre: true };
+    const [s, a] = pl ? [pl.s, Math.min(pl.next, ayahCount(pl.s))] : nextToMemorize();
+    const g1 = gid(s, a);
+    const mode = pl && pl.unit === 'rub' ? 'rub' : 'ayah';
+    const b = pl && pl.daily && mode === 'ayah' ? Math.min(ayahCount(s), a + pl.daily - 1) : ayahCount(s);
+    regForm = { mode, s, a, b, g1, q: quarterOfGid(g1), n: mode === 'rub' && pl.daily ? pl.daily : 1, off: 0, pre: true };
   }
   const f = regForm;
-  const n = f.b - f.a + 1;
   const when = f.off === 0 ? 'اليوم' : f.off === -1 ? 'أمس' : `قبل ${dayWord(-f.off)}`;
-  return `<div class="page-pad">${topbar('تسجيل')}
-    ${f.pre ? `<div class="note">${icon('info')} عُبّئ مسبقًا بما يلي. عدّله إن لزم.</div>` : ''}
-    <h3 class="sub">السورة</h3>
+  let body, count, label, openG;
+  if (f.mode === 'rub') {
+    const g2 = qEnd(Math.min(240, f.q + f.n - 1));
+    count = g2 - f.g1 + 1;
+    label = gRangeLabel(f.g1, g2);
+    openG = f.g1;
+    body = `<h3 class="sub">الربع</h3>
+    <div class="card form">
+      <div class="frow"><span><b>${rubLabel(f.q)}</b><small class="muted">يبدأ من ${gRangeLabel(qStart(f.q), qStart(f.q)).replace(/–.*/, '')}</small></span>${stepper('reg-q', ar(f.q), { min: f.q <= 1, max: f.q >= 240 })}</div>
+      <div class="frow"><span>عدد الأرباع</span>${stepper('reg-n', quarterWord(f.n), { min: f.n <= 1, max: f.q + f.n - 1 >= 240 || f.n >= 8 })}</div>
+    </div>
+    <div class="card dd-range"><small class="muted">المقطع</small><div>من <b>${surahName(fromGid(f.g1)[0])} ${ar(fromGid(f.g1)[1])}</b> إلى <b>${surahName(fromGid(g2)[0])} ${ar(fromGid(g2)[1])}</b></div>
+      ${f.g1 !== qStart(f.q) ? `<button class="link teal-t" data-act="reg-qstart">ابدأ من أول الربع</button>` : ''}</div>`;
+  } else {
+    count = f.b - f.a + 1;
+    label = `${surahName(f.s)} ${ar(f.a)}–${ar(f.b)}`;
+    openG = gid(f.s, f.a);
+    body = `<h3 class="sub">السورة</h3>
     <div class="card"><select class="wide-sel" data-act-change="reg-surah">${surahOptions(f.s)}</select></div>
     <h3 class="sub">الآيات</h3>
     <div class="card form">
       <div class="frow"><span>من</span>${stepper('reg-a', ar(f.a), { min: f.a <= 1, max: f.a >= f.b })}</div>
       <div class="frow"><span>إلى</span>${stepper('reg-b', ar(f.b), { min: f.b <= f.a, max: f.b >= ayahCount(f.s) })}</div>
-    </div>
+    </div>`;
+  }
+  return `<div class="page-pad">${topbar('تسجيل')}
+    ${f.pre ? `<div class="note">${icon('info')} عُبّئ مسبقًا بما يلي. عدّله إن لزم.</div>` : ''}
+    <div class="seg" style="margin-top:12px"><button class="${f.mode === 'ayah' ? 'on' : ''}" data-act="reg-mode" data-m="ayah">بالآيات</button><button class="${f.mode === 'rub' ? 'on' : ''}" data-act="reg-mode" data-m="rub">بالأرباع</button></div>
+    ${body}
     <h3 class="sub">متى</h3>
     <div class="card form"><div class="frow"><span>${when}</span>${stepper('reg-off', when, { max: f.off >= 0, min: f.off <= -30 })}</div></div>
-    <p class="muted small">${ayahWord(n)}. ستُراجَع كل يوم حتى ${dayWord(S.settings.newDays)} مراجعة.</p>
-    <a class="card row-card" href="#/mushaf?p=${pageOf(gid(f.s, f.a))}"><span class="grow">فتح الموضع في المصحف</span>${icon('chevL')}</a>
-    <div class="floating"><button class="btn primary big" data-act="reg-save">حفظ · ${surahName(f.s)} ${ar(f.a)}–${ar(f.b)}</button></div>
+    <p class="muted small">${ayahWord(count)}. ستُراجَع كل يوم حتى ${dayWord(S.settings.newDays)} مراجعة.</p>
+    <a class="card row-card" href="#/mushaf?p=${pageOf(openG)}"><span class="grow">فتح الموضع في المصحف</span>${icon('chevL')}</a>
+    <div class="floating"><button class="btn primary big" data-act="reg-save">حفظ · ${label}</button></div>
   </div>`;
 };
+A['reg-mode'] = (el) => {
+  const f = regForm;
+  if (el.dataset.m === f.mode) return;
+  if (el.dataset.m === 'rub') { f.g1 = gid(f.s, f.a); f.q = quarterOfGid(f.g1); f.n = 1; }
+  else { [f.s, f.a] = fromGid(f.g1); f.b = Math.min(ayahCount(f.s), fromGid(Math.min(qEnd(f.q + f.n - 1), gid(f.s, ayahCount(f.s))))[1]); }
+  f.mode = el.dataset.m; f.pre = false; rerender();
+};
+A['reg-qstart'] = () => { regForm.g1 = qStart(regForm.q); rerender(); };
 A['reg-save'] = () => {
   const f = regForm;
   const dir = S.plan?.dir || 1;
-  registerNew(f.s, f.a, f.b, addDays(today(), f.off));
-  if (S.plan && dir === -1 && S.plan.s === f.s + 1 && S.plan.next === 1) S.plan.s = Math.max(1, f.s - 1), save();
+  const date = addDays(today(), f.off);
+  let lastS = f.s;
+  if (f.mode === 'rub') {
+    const parts = rangesToSurahParts([[f.g1, qEnd(Math.min(240, f.q + f.n - 1))]]);
+    for (const p of parts) registerNew(p.s, p.a, p.b, date);
+    lastS = parts[parts.length - 1].s;
+  } else registerNew(f.s, f.a, f.b, date);
+  if (S.plan && dir === -1 && S.plan.s === lastS + 1 && S.plan.next === 1) S.plan.s = Math.max(1, lastS - 1), save();
   regForm = null;
   toast('بارك الله لك ✓');
   go('hifz');
@@ -1075,6 +1134,8 @@ A.step = (el) => {
     case 'plan-next': planForm.next = clamp(planForm.next + d, 1, ayahCount(planForm.s)); break;
     case 'reg-a': regForm.a = clamp(regForm.a + d, 1, regForm.b); regForm.pre = false; break;
     case 'reg-b': regForm.b = clamp(regForm.b + d, regForm.a, ayahCount(regForm.s)); regForm.pre = false; break;
+    case 'reg-q': regForm.q = clamp(regForm.q + d, 1, 240); regForm.g1 = qStart(regForm.q); regForm.n = Math.min(regForm.n, 241 - regForm.q); regForm.pre = false; break;
+    case 'reg-n': regForm.n = clamp(regForm.n + d, 1, Math.min(8, 241 - regForm.q)); regForm.pre = false; break;
     case 'reg-off': regForm.off = clamp(regForm.off + d, -30, 0); break;
     case 'mpp': s.minutesPerPage = clamp(s.minutesPerPage + d, 0, 15); save(); break;
     case 'newDays': s.newDays = clamp(s.newDays + d, 1, 60); save(); break;
