@@ -1,5 +1,5 @@
 import { firstGidOfPage, META, EDITION, EDITIONS, setEdition, loadOldFont, OLD_FAMILY, plainFeatures, featureCss, loadMeta, surahName, ayahCount, gid, fromGid, pageOf, ar, arNum, PERIOD_NAMES, partLabel, rangesToSurahParts, loadPage, loadFont, fontFamily, glyph, audioUrl, surahStartPage } from './quran.js';
-import { S, save, today, addDays, diffDays, keyOf, parseKey, tick, dayPeriods, dayStatus, segWeight, segParts, cycleFor, cycleEnd, cycleProjection, cycleCounts, cycleLateSlots, currentCycle, toggleDone, mistakesIn, toggleMistake, hasMistake, activeNewItems, registerNew, knownStats, knownRangesGid, restartCycle, replaceState, resetAll, onChange } from './store.js';
+import { S, save, today, addDays, diffDays, keyOf, parseKey, tick, dayPeriods, dayStatus, segWeight, segParts, cycleFor, cycleEnd, cycleProjection, cycleCounts, cycleLateSlots, currentCycle, toggleDone, mistakesIn, toggleMistake, hasMistake, isKnownGid, activeNewItems, registerNew, knownStats, knownRangesGid, restartCycle, replaceState, resetAll, onChange } from './store.js';
 import { icon, esc, openSheet, closeSheet, sheetOpen, toast, stepper, toggle, confirmSheet } from './ui.js';
 import { buildPage, fitPage, decorate, applyHidden, pagesForRanges } from './mushaf.js';
 
@@ -584,11 +584,22 @@ A.how = () => openSheet(`<p class="muted">كل مقطع تحفظه يمرّ بث
   <div class="stage gray"><b>٣ · القديم</b><p>تنضم الآيات إلى محفوظك وإلى برنامج مراجعتك من الدورة القادمة، وتوزَّع على أيام الدورة وفتراتها الخمس.</p></div>
   <h3 class="sub">يوم في التبويب</h3><p class="muted">تعرض الرئيسية «الحفظ» ثم «للمراجعة» بهذا الترتيب: الفترة الحالية، ثم الجديد، ثم بقية فترات اليوم.</p>`, { title: 'كيف يعمل الحفظ' });
 
+// first ayah after everything memorized (old + new); if that is past An-Nas, the first gap
+function nextToMemorize() {
+  const have = (g) => isKnownGid(g) || S.newItems.some((it) => g >= gid(it.s, it.a) && g <= gid(it.s, it.b));
+  let last = 0;
+  for (const [, b] of knownRangesGid(null)) last = Math.max(last, b);
+  for (const it of S.newItems) last = Math.max(last, gid(it.s, it.b));
+  let g = last + 1;
+  if (g > META.total) { g = 1; while (g <= META.total && have(g)) g++; }
+  return g > META.total ? [1, 1] : fromGid(g);
+}
+
 // plan
 let planForm = null;
 V.plan = () => {
   const pl = S.plan;
-  if (!planForm) planForm = pl ? { ...pl } : { s: 1, next: 1, daily: 0, paused: false, dir: 1 };
+  if (!planForm) { const [ns, na] = nextToMemorize(); planForm = pl ? { ...pl } : { s: ns, next: na, daily: 0, paused: false, dir: 1 }; }
   const f = planForm;
   return `<div class="page-pad">${topbar(pl ? `القرآن · ${surahName(f.s)}` : 'خطة حفظ جديدة')}
     <div class="card form">
@@ -619,11 +630,10 @@ A['plan-del'] = () => confirmSheet('حذف خطة الحفظ؟ لن يُحذف �
 let regForm = null;
 V.register = () => {
   if (!regForm) {
-    const pl = S.plan;
-    const s = pl ? pl.s : 1;
-    const a = pl ? pl.next : 1;
+    const pl = S.plan && !S.plan.paused ? S.plan : null;
+    const [s, a] = pl ? [pl.s, pl.next] : nextToMemorize();
     const b = pl && pl.daily ? Math.min(ayahCount(s), a + pl.daily - 1) : ayahCount(s);
-    regForm = { s, a, b, off: 0, pre: !!pl };
+    regForm = { s, a, b, off: 0, pre: true };
   }
   const f = regForm;
   const n = f.b - f.a + 1;
