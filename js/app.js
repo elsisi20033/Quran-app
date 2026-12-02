@@ -1,0 +1,1053 @@
+import { META, loadMeta, surahName, ayahCount, gid, fromGid, pageOf, ar, arNum, PERIOD_NAMES, partLabel, rangesToSurahParts, loadPage, loadFont, fontFamily, glyph, audioUrl, surahStartPage } from './quran.js';
+import { S, save, today, addDays, diffDays, keyOf, parseKey, tick, dayPeriods, dayStatus, segWeight, segParts, cycleFor, cycleEnd, mistakesIn, toggleMistake, hasMistake, activeNewItems, registerNew, knownStats, knownRangesGid, restartCycle, replaceState, resetAll, onChange } from './store.js';
+import { icon, esc, openSheet, closeSheet, sheetOpen, toast, stepper, toggle, confirmSheet } from './ui.js';
+import { buildPage, fitPage, decorate, applyHidden, pagesForRanges } from './mushaf.js';
+
+const app = document.getElementById('app');
+const V = {}; // views
+const A = {}; // actions
+let homeDate = null;
+
+/* ================= helpers ================= */
+const hijriFmt = new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-arab', { day: 'numeric', month: 'long', year: 'numeric' });
+const gregFmt = new Intl.DateTimeFormat('ar-EG-u-nu-arab', { day: 'numeric', month: 'long', year: 'numeric' });
+const shortFmt = new Intl.DateTimeFormat('ar-EG-u-nu-arab', { day: 'numeric', month: 'long' });
+const hijri = (k) => hijriFmt.format(parseKey(k)).replace(' هـ', '');
+const greg = (k) => gregFmt.format(parseKey(k));
+const pagesLabel = (w) => (w < 1 ? arNum(w) : ar(Math.round(w)));
+const dayWord = (n) => (n === 1 ? 'يوم' : n === 2 ? 'يومان' : n <= 10 ? `${ar(n)} أيام` : `${ar(n)} يومًا`);
+const ayahWord = (n) => (n === 1 ? 'آية' : n === 2 ? 'آيتان' : n <= 10 ? `${ar(n)} آيات` : `${ar(n)} آية`);
+
+function topbar(title, { back = true, right = '' } = {}) {
+  return `<header class="topbar">
+    ${back ? `<button class="cbtn" data-act="back" aria-label="رجوع">${icon('chevR')}</button>` : '<span></span>'}
+    <h2>${title}</h2>
+    <div class="tb-right">${right}</div>
+  </header>`;
+}
+function tabbar(active) {
+  const remaining = (dayPeriods(today()) || []).filter((p) => !p.empty && !p.done).length;
+  const t = (id, ic, label, badge = 0) => `<a href="#/${id}" class="tab ${active === id ? 'on' : ''}">
+    <span class="tic">${icon(ic)}${badge ? `<em>${ar(badge)}</em>` : ''}</span><span>${label}</span></a>`;
+  return `<nav class="tabbar">${t('home', 'home', 'الرئيسية', remaining)}${t('mushaf', 'book', 'المصحف')}${t('hifz', 'brain', 'الحفظ')}${t('settings', 'gear', 'الإعدادات')}</nav>`;
+}
+function surahOptions(sel) {
+  let h = '';
+  for (let s = 1; s <= 114; s++) h += `<option value="${s}" ${s === sel ? 'selected' : ''}>${ar(s)}. ${surahName(s)}</option>`;
+  return h;
+}
+const segFirstLast = (seg) => {
+  const parts = segParts(seg);
+  if (!parts.length) return '';
+  const f = parts[0], l = parts[parts.length - 1];
+  if (parts.length === 1) return partLabel(f);
+  return `${partLabel(f)} ← ${partLabel(l)}`;
+};
+const minutesLabel = (w) => {
+  const m = S.settings.minutesPerPage;
+  if (!m) return '';
+  const t = Math.round(w * m);
+  return t >= 60 ? `≈ ${ar(Math.floor(t / 60))} س ${t % 60 ? ar(t % 60) + ' د' : ''}` : `≈ ${ar(t)} دقيقة`;
+};
+
+/* ================= router ================= */
+function parseHash() {
+  const h = location.hash.replace(/^#\/?/, '') || 'home';
+  const [path, qs] = h.split('?');
+  return { path, q: Object.fromEntries(new URLSearchParams(qs || '')) };
+}
+let current = null;
+let navDepth = 0;
+function render() {
+  tick();
+  const { path, q } = parseHash();
+  if (path !== 'plan') planForm = null;
+  if (path !== 'register') regForm = null;
+  if (path !== 'known') knownDraft = null;
+  const view = V[path] || V.home;
+  current = { path, q };
+  if (readerCleanup) { readerCleanup(); readerCleanup = null; }
+  app.innerHTML = view(q);
+  app.dataset.view = path;
+  window.scrollTo(0, 0);
+  view.after && view.after(q);
+}
+const go = (h) => { if (location.hash === '#/' + h) render(); else location.hash = '/' + h; };
+const rerender = () => {
+  const y = window.scrollY;
+  const view = V[current.path] || V.home;
+  app.innerHTML = view(current.q);
+  view.after && view.after(current.q);
+  window.scrollTo(0, y);
+};
+window.addEventListener('hashchange', () => { navDepth++; closeSheet(true); stopAudio(); render(); });
+
+/* ================= home ================= */
+V.home = () => {
+  const t = today();
+  const d = homeDate || t;
+  const periods = dayPeriods(d);
+  const real = (periods || []).filter((p) => !p.empty);
+  const doneN = real.filter((p) => p.done).length;
+  const cur = real.find((p) => !p.done);
+  const news = activeNewItems(d);
+  const dateA = S.settings.hijriFirst ? hijri(d) : greg(d);
+  const dateB = S.settings.hijriFirst ? greg(d) : hijri(d);
+  let reviewHtml = '';
+
+  if (!periods || !real.length) {
+    const st = knownStats();
+    reviewHtml = `<div class="card welcome">
+      <h3>${st.ayahs ? 'لا توجد مراجعة في هذا اليوم' : 'أهلًا بك 👋'}</h3>
+      <p>${st.ayahs ? 'هذا اليوم خارج الدورة الحالية.' : 'ابدأ بتحديد ما تحفظه من القرآن، وسيُقسَّم على أيام الدورة وخمس فترات يوميًا (الفجر، الظهر، العصر، المغرب، العشاء).'}</p>
+      ${st.ayahs ? '' : `<a class="btn primary wide" href="#/known">حدّد محفوظك</a>
+      <a class="btn ghost wide" href="#/plan">ابدأ خطة حفظ جديد</a>`}
+    </div>`;
+  } else {
+    let main;
+    if (cur) {
+      const w = segWeight(cur.seg);
+      const parts = segParts(cur.seg);
+      const mis = mistakesIn(cur.seg);
+      main = `<div class="rv-top">
+          <div><h3 class="pname">${PERIOD_NAMES[cur.p]}</h3>
+          <div class="parts">${parts.slice(0, 4).map((x) => `<div>${partLabel(x)}</div>`).join('')}${parts.length > 4 ? `<div class="muted">و${ar(parts.length - 4)} مقاطع أخرى</div>` : ''}</div></div>
+          <div class="rv-badges"><span class="pill dark">${pagesLabel(w)} صفحة</span>${minutesLabel(w) ? `<span class="pill dark sm">${minutesLabel(w)}</span>` : ''}${mis ? `<span class="pill red sm">${icon('alertC')} ${ar(mis)}</span>` : ''}</div>
+        </div>
+        <div class="rv-actions">
+          <button class="btn lav grow" data-act="seg-done" data-key="${cur.key}">${icon('check')} تحديد كمكتمل</button>
+          <button class="circ" data-act="open-seg" data-key="${cur.key}" data-mode="test" aria-label="تسميع">${icon('brain')}</button>
+          <button class="circ" data-act="open-seg" data-key="${cur.key}" data-mode="read" aria-label="فتح في المصحف">${icon('book')}</button>
+        </div>`;
+    } else {
+      main = `<div class="alldone">${icon('check', 'big')}<h3>أتممت مراجعة ${d === t ? 'اليوم' : 'هذا اليوم'}</h3><p class="muted">بارك الله فيك وثبّتك.</p></div>`;
+    }
+    const newRows = news.map((it) => newRow(it, d)).join('');
+    const watermark = cur ? `<span class="wm">${PERIOD_NAMES[cur.p]}</span>` : '';
+    const remainingW = real.filter((p) => !p.done).reduce((s, p) => s + segWeight(p.seg), 0);
+    reviewHtml = `<div class="card review">${watermark}<div class="rv-main">${main}</div>${newRows ? `<div class="rv-news">${newRows}</div>` : ''}</div>
+      <button class="card daybar" data-act="daily">
+        <span class="dots">${periods.map((p) => `<i class="${p.done ? 'd' : ''} ${cur && p.key === cur.key ? 'c' : ''} ${p.empty ? 'e' : ''}"></i>`).join('')}</span>
+        <span class="muted">${remainingW > 0 ? `تبقّى ${pagesLabel(remainingW)} ص ${d === t ? 'اليوم' : ''}` : 'اكتملت الفترات'}</span>
+        ${icon('chevL')}
+      </button>`;
+  }
+
+  // memorization section
+  const memToday = S.memLog[t] || 0;
+  let memRow;
+  if (S.plan) {
+    const pl = S.plan;
+    const goal = pl.daily ? `اليوم: ${surahName(pl.s)} ${ar(pl.next)}-${ar(Math.min(ayahCount(pl.s), pl.next + pl.daily - 1))}` : 'احفظ اليوم ما تشاء';
+    memRow = `<div class="card row-card">
+      <span class="ricon teal">${icon('book')}</span>
+      <a class="grow" href="#/register"><b>${pl.paused ? 'الخطة متوقفة مؤقتًا' : `ابتداءً من ${surahName(pl.s)} ${ar(pl.next)}`}</b><small class="muted">${pl.paused ? 'استأنفها من صفحة الخطة' : goal}</small></a>
+      <a class="check ${memToday ? 'on' : ''}" href="#/register" aria-label="تسجيل">${memToday ? icon('check') : ''}</a>
+    </div>`;
+  } else {
+    memRow = `<a class="card row-card" href="#/plan"><span class="ricon teal">${icon('plus')}</span><span class="grow"><b>ابدأ خطة حفظ جديد</b><small class="muted">حدد من أين تبدأ وكم آية يوميًا</small></span>${icon('chevL')}</a>`;
+  }
+
+  // progress
+  const c = cycleFor(t);
+  let prog = '';
+  if (c) {
+    const dayN = diffDays(c.start, t) + 1;
+    const total = c.segs.filter((x) => x.length).length;
+    const done = Object.keys(S.done).filter((k) => k.startsWith(c.n + ':')).length;
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    prog = `<div class="sec-h"><h2>التقدّم</h2><a href="#/history" class="muted link">السجل ${icon('chevL')}</a></div>
+      <div class="tiles">
+        <a class="card tile" href="#/history"><small class="muted">الدورة الحالية</small><div class="ring" style="--p:${pct}"><span>${ar(pct)}٪</span></div><b>اليوم ${ar(dayN)} من ${ar(c.days)}</b></a>
+        <a class="card tile" href="#/history"><small class="muted">الفترات المنجزة</small><div class="big-num">${ar(done)}</div><b class="muted">من ${ar(total)}</b></a>
+      </div>`;
+  }
+
+  return `<div class="page-pad">
+    <header class="home-top">
+      <div class="brand"><img src="icons/icon.svg" alt=""><span>تعاهُد</span></div>
+      <div class="pill-group">
+        <a class="cbtn ${S.mistakes.length ? 'warn' : ''}" href="#/mistakes" aria-label="أخطائي">${icon('alert')}</a>
+        <a class="cbtn" href="#/history" aria-label="السجل">${icon('cal')}</a>
+      </div>
+    </header>
+    <h1 class="hero">مراجعات ${d === t ? 'اليوم' : 'يوم'}</h1>
+    <div class="dateline">
+      <button class="cbtn sm" data-act="day" data-d="-1" aria-label="اليوم السابق">${icon('chevR')}</button>
+      <button class="dtxt" data-act="date-swap">${dateA} · ${dateB} ${icon('updown')}</button>
+      <button class="cbtn sm" data-act="day" data-d="1" aria-label="اليوم التالي">${icon('chevL')}</button>
+      ${d !== t ? '<button class="pill teal" data-act="day" data-d="0">اليوم</button>' : ''}
+    </div>
+    <div class="sec-h"><h2>للمراجعة</h2><span class="muted">${ar(doneN)} من ${ar(real.length || 0)} مكتملة</span></div>
+    ${reviewHtml}
+    <div class="sec-h"><h2>الحفظ</h2><a class="muted link" href="#/hifz">${ar(memToday ? 1 : 0)}/${ar(1)} اليوم ${icon('chevL')}</a></div>
+    ${memRow}
+    ${prog}
+  </div>${tabbar('home')}`;
+};
+function newRow(it, d) {
+  const left = S.settings.newDays - diffDays(it.date, d);
+  const k = `${d}:${it.id}`;
+  const on = !!S.newDone[k];
+  return `<div class="nrow">
+    <span class="ricon gold">${icon('book')}</span>
+    <span class="grow"><b>${surahName(it.s)} ${ar(it.a)}–${ar(it.b)}</b></span>
+    <span class="pill gold">حديث · ${dayWord(left)}</span>
+    <button class="check ${on ? 'on' : ''}" data-act="new-done" data-k="${k}" aria-label="تمت مراجعته">${on ? icon('check') : ''}</button>
+  </div>`;
+}
+
+A.day = (el) => {
+  const n = +el.dataset.d;
+  homeDate = n === 0 ? null : addDays(homeDate || today(), n);
+  if (homeDate === today()) homeDate = null;
+  rerender();
+};
+A['date-swap'] = () => { S.settings.hijriFirst = !S.settings.hijriFirst; save(); rerender(); };
+A['seg-done'] = (el) => {
+  const k = el.dataset.key;
+  if (S.done[k]) delete S.done[k]; else S.done[k] = today();
+  save();
+  closeSheet(true);
+  if (current.path === 'home') rerender(); else go('home');
+  if (S.done[k]) toast('تقبّل الله ✓');
+};
+A['new-done'] = (el) => {
+  const k = el.dataset.k;
+  if (S.newDone[k]) delete S.newDone[k]; else S.newDone[k] = 1;
+  save();
+  if (sheetOpen()) A.daily(); else rerender();
+};
+A['open-seg'] = (el) => go(`reader?key=${el.dataset.key}&mode=${el.dataset.mode}`);
+
+/* ================= daily sheet ================= */
+A.daily = () => {
+  const d = homeDate || today();
+  const ps = dayPeriods(d) || [];
+  const news = activeNewItems(d);
+  let firstOpen = true;
+  const rows = ps.filter((p) => !p.empty).map((p) => {
+    const locked = !p.done && !firstOpen;
+    const isCur = !p.done && firstOpen;
+    if (!p.done) firstOpen = false;
+    const mis = mistakesIn(p.seg);
+    return `<button class="card prow ${locked ? 'locked' : ''} ${p.done ? 'isdone' : ''}" data-act="${locked ? 'locked' : 'period-menu'}" data-key="${p.key}">
+      <span class="diamond ${isCur ? 'cur' : ''}">${p.done ? icon('check') : locked ? icon('lock') : '<i></i>'}</span>
+      <span class="grow"><b>${PERIOD_NAMES[p.p]}</b><small>${segFirstLast(p.seg)}</small></span>
+      <span class="pcol">${isCur ? '<span class="pill lav">للمراجعة</span>' : ''}${p.done ? '<span class="pill teal">مكتملة</span>' : ''}${mis ? `<span class="pill red">${icon('alertC')} ${ar(mis)}</span>` : ''}<small class="muted">${pagesLabel(segWeight(p.seg))} ص</small></span>
+    </button>`;
+  }).join('');
+  openSheet(`${news.map((it) => `<div class="card">${newRow(it, d)}</div>`).join('')}
+    <h3 class="sub">المراجعة</h3>${rows || '<p class="muted">لا توجد فترات.</p>'}`, { title: 'يومي' });
+};
+A.locked = () => toast('أكمل الفترة السابقة أولًا');
+A['period-menu'] = (el) => {
+  const k = el.dataset.key;
+  const done = !!S.done[k];
+  const d = homeDate || today();
+  const p = (dayPeriods(d) || []).find((x) => x.key === k);
+  if (!p) return;
+  openSheet(`<div class="parts big">${segParts(p.seg).map((x) => `<div>${partLabel(x)}</div>`).join('')}</div>
+    <p class="muted">${pagesLabel(segWeight(p.seg))} صفحة ${minutesLabel(segWeight(p.seg))}</p>
+    <button class="btn lav wide" data-act="seg-done" data-key="${k}">${done ? `${icon('undo')} إلغاء الإكمال` : `${icon('check')} تحديد كمكتمل`}</button>
+    <div class="two">
+      <button class="btn ghost" data-act="open-seg" data-key="${k}" data-mode="test">${icon('brain')} تسميع ذاتي</button>
+      <button class="btn ghost" data-act="open-seg" data-key="${k}" data-mode="read">${icon('book')} قراءة في المصحف</button>
+    </div>`, { title: PERIOD_NAMES[p.p] });
+};
+
+/* ================= reader (mushaf) ================= */
+let readerCleanup = null;
+let R = null; // reader state
+
+function segByKey(key) {
+  const [n, idx] = key.split(':').map(Number);
+  const c = S.cycles.find((x) => x.n === n);
+  return c ? { c, idx, seg: c.segs[idx] || [], p: idx % c.periods } : null;
+}
+
+V.mushaf = (q) => readerShell({ mode: 'browse', page: +(q.p || S.lastPage || 1) });
+V.mushaf.after = () => readerAfter();
+V.reader = (q) => {
+  const sb = segByKey(q.key || '');
+  if (!sb) return readerShell({ mode: 'browse', page: S.lastPage || 1 });
+  return readerShell({ mode: q.mode === 'test' ? 'test' : 'read', key: q.key, seg: sb.seg, title: PERIOD_NAMES[sb.p] });
+};
+V.reader.after = () => readerAfter();
+V.mistake = (q) => readerShell({ mode: 'browse', page: pageOf(+q.g), focus: +q.g });
+V.mistake.after = () => readerAfter();
+
+function readerShell(opts) {
+  R = { ...opts, order: new Map(), list: [], revealed: 0, hint: 0, sessionMistakes: 0 };
+  if (opts.seg) {
+    for (const [a, b] of opts.seg) for (let g = a; g <= b; g++) { R.order.set(g, R.list.length); R.list.push(g); }
+    R.revealed = opts.mode === 'test' ? 1 : R.list.length;
+  }
+  const isBrowse = opts.mode === 'browse';
+  let bar;
+  if (opts.mode === 'test') {
+    bar = `<div class="rbar">
+      <button class="fab teal" data-act="t-next" aria-label="الآية التالية">${icon('chevL')}</button>
+      <button class="fab" data-act="t-hint" aria-label="تلميح">${icon('bulb', 'gold')}<em class="mini" data-act="t-audio">${icon('speaker')}</em></button>
+      <button class="counter" data-act="t-jump"></button>
+      <button class="fab" data-act="t-menu" aria-label="المزيد">${icon('dots')}<em class="badge" hidden></em></button>
+    </div>`;
+  } else if (opts.mode === 'read') {
+    bar = `<div class="rbar"><button class="btn lav grow" data-act="seg-done" data-key="${opts.key}">${S.done[opts.key] ? 'مكتملة ✓ (إلغاء)' : `${icon('check')} تحديد كمكتمل`}</button>
+      <button class="fab" data-act="play-range" aria-label="استماع">${icon('speaker')}</button></div>`;
+  } else {
+    bar = `<div class="rbar browse">
+      <button class="fab" data-act="pg" data-d="1" aria-label="الصفحة التالية">${icon('chevL')}</button>
+      <button class="counter" data-act="index"></button>
+      <button class="fab" data-act="pg" data-d="-1" aria-label="الصفحة السابقة">${icon('chevR')}</button>
+    </div>`;
+  }
+  return `<div class="reader ${opts.mode}">
+    ${isBrowse ? '' : `<button class="cbtn close" data-act="back" aria-label="إغلاق">${icon('x')}</button>`}
+    <div class="pages" id="pages"><div class="loading">جارٍ تحميل المصحف…</div></div>
+    ${bar}
+  </div>${isBrowse ? tabbar('mushaf') : ''}`;
+}
+
+async function readerAfter() {
+  const host = document.getElementById('pages');
+  const pages = R.seg ? pagesForRanges(R.seg) : [R.page];
+  const counter = new Map();
+  if (R.seg) {
+    // continue word counters for ayahs that started on a previous page
+    const first = pages[0];
+    if (first > 1) { try { const prev = await buildPage(first - 1, counter); prev.remove(); } catch (e) { /* ignore */ } }
+  }
+  let els;
+  try {
+    els = [];
+    for (const p of pages) els.push(await buildPage(p, counter));
+  } catch (e) {
+    host.innerHTML = `<div class="loading err">تعذّر تحميل خط المصحف. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.<br><button class="btn ghost" data-act="reload">إعادة المحاولة</button></div>`;
+    return;
+  }
+  if (!host.isConnected) return;
+  host.innerHTML = '';
+  els.forEach((e) => host.appendChild(e));
+  R.els = els;
+  if (R.mode === 'browse') { S.lastPage = R.page; save(); }
+  layoutReader();
+  const onResize = () => layoutReader();
+  window.addEventListener('resize', onResize);
+  // swipe for browse mode
+  let sx = null, sy = null;
+  const ts = (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; };
+  const te = (e) => {
+    if (sx === null || R.mode !== 'browse') return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) A.pg({ dataset: { d: dx > 0 ? 1 : -1 } });
+    sx = null;
+  };
+  host.addEventListener('touchstart', ts, { passive: true });
+  host.addEventListener('touchend', te);
+  const onKey = (e) => {
+    if (R.mode === 'browse' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) A.pg({ dataset: { d: e.key === 'ArrowLeft' ? 1 : -1 } });
+    if (R.mode === 'test' && (e.key === ' ' || e.key === 'ArrowLeft')) { e.preventDefault(); A['t-next'](); }
+  };
+  window.addEventListener('keydown', onKey);
+  readerCleanup = () => { window.removeEventListener('resize', onResize); window.removeEventListener('keydown', onKey); stopAudio(); };
+  if (R.focus) scrollToAyah(R.focus);
+  else if (R.mode === 'test') scrollToAyah(R.list[0]);
+  else if (R.seg) scrollToAyah(R.list[0]);
+}
+
+function layoutReader() {
+  if (!R || !R.els) return;
+  for (const el of R.els) fitPage(el);
+  refreshReader();
+}
+function refreshReader() {
+  if (!R || !R.els) return;
+  const st = S.settings;
+  for (const el of R.els) {
+    if (R.mode === 'test') {
+      applyHidden(el, (g, k) => {
+        const i = R.order.get(g);
+        if (i === undefined) return false;
+        if (i < R.revealed) return false;
+        if (i === R.revealed && k <= R.hint) return false;
+        return true;
+      });
+    }
+    el.querySelectorAll('.w').forEach((s) => s.classList.toggle('out', !!R.seg && !R.order.has(+s.dataset.g)));
+    decorate(el, (g) => {
+      const cls = [];
+      if (st.showMistakes && hasMistake(g)) cls.push('mis');
+      if (R.mode === 'read' && st.highlightReview && R.order.has(g)) cls.push('rev');
+      if (R.mode === 'test' && R.order.get(g) === R.revealed - 1) cls.push('cur');
+      if (R.focus === g) cls.push('focus');
+      return cls.join(' ');
+    });
+  }
+  const c = document.querySelector('.reader .counter');
+  if (c) {
+    if (R.mode === 'test') c.textContent = `${ar(R.revealed)} / ${ar(R.list.length)}`;
+    else if (R.mode === 'browse') c.textContent = `صفحة ${ar(R.page)}`;
+  }
+  const b = document.querySelector('.reader .badge');
+  if (b) { b.hidden = !R.sessionMistakes; b.textContent = ar(R.sessionMistakes); }
+}
+function scrollToAyah(g) {
+  const s = document.querySelector(`.reader .w[data-g="${g}"]`);
+  if (!s) return;
+  const r = s.getBoundingClientRect();
+  if (r.top < 70 || r.bottom > window.innerHeight - 120) window.scrollTo({ top: window.scrollY + r.top - window.innerHeight * 0.35, behavior: 'smooth' });
+}
+
+A.pg = (el) => {
+  const p = Math.min(604, Math.max(1, R.page + +el.dataset.d));
+  if (p === R.page) return;
+  history.replaceState(null, '', `#/mushaf?p=${p}`);
+  current = { path: 'mushaf', q: { p } };
+  render();
+};
+A.reload = () => render();
+A.index = () => {
+  let h = '<div class="idx-tabs"><input id="gopage" type="number" min="1" max="604" inputmode="numeric" placeholder="رقم الصفحة"><button class="btn primary" data-act="gopage">انتقال</button></div><div class="idx-list">';
+  for (let s = 1; s <= 114; s++) h += `<button class="irow" data-act="gosurah" data-s="${s}"><span class="num">${ar(s)}</span><b class="grow">${surahName(s)}</b><small class="muted">${ayahWord(ayahCount(s))} · ص ${ar(surahStartPage(s))}</small></button>`;
+  openSheet(h + '</div>', { title: 'الفهرس', cls: 'tall' });
+};
+A.gopage = () => { const v = +document.getElementById('gopage').value; if (v >= 1 && v <= 604) { closeSheet(true); go(`mushaf?p=${v}`); } };
+A.gosurah = (el) => { closeSheet(true); go(`mushaf?p=${surahStartPage(+el.dataset.s)}`); };
+
+// test-mode actions
+A['t-next'] = () => {
+  if (!R || R.mode !== 'test') return;
+  if (R.revealed < R.list.length) { R.revealed++; R.hint = 0; refreshReader(); scrollToAyah(R.list[R.revealed - 1]); }
+  if (R.revealed >= R.list.length) finishTest();
+};
+A['t-hint'] = (el, e) => {
+  if (e && e.target.closest('[data-act="t-audio"]')) return;
+  if (R.revealed >= R.list.length) return;
+  const g = R.list[R.revealed];
+  R.hint++;
+  if (R.hint >= META.ayahWords[g - 1]) { A['t-next'](); return; }
+  refreshReader();
+  scrollToAyah(g);
+};
+A['t-audio'] = () => {
+  const g = R.list[Math.min(R.revealed, R.list.length - 1)];
+  playAyahs([g], S.settings.ayahRepeat);
+};
+A['t-menu'] = () => {
+  const g = R.list[Math.max(0, R.revealed - 1)];
+  const [s, a] = fromGid(g);
+  openSheet(`
+    <button class="mrow" data-act="t-mistake">${icon('alertC')} ${hasMistake(g) ? 'إزالة الخطأ من' : 'تسجيل خطأ في'} ${surahName(s)} ${ar(a)}</button>
+    <button class="mrow" data-act="t-prev">${icon('undo')} الرجوع آية</button>
+    <button class="mrow" data-act="t-all">${icon('eye')} إظهار الكل</button>
+    <button class="mrow" data-act="t-restart">${icon('undo')} إعادة التسميع من البداية</button>
+    <button class="mrow" data-act="play-range">${icon('speaker')} استماع للمقطع</button>
+    <button class="mrow" data-act="seg-done" data-key="${R.key}">${icon('check')} ${S.done[R.key] ? 'إلغاء إكمال الفترة' : 'تحديد الفترة كمكتملة'}</button>`);
+};
+A['t-mistake'] = () => {
+  const g = R.list[Math.max(0, R.revealed - 1)];
+  const added = toggleMistake(g);
+  R.sessionMistakes += added ? 1 : -1;
+  if (R.sessionMistakes < 0) R.sessionMistakes = 0;
+  closeSheet(); refreshReader();
+  toast(added ? 'سُجّل الخطأ' : 'أُزيل الخطأ');
+};
+A['t-prev'] = () => { R.revealed = Math.max(1, R.revealed - 1); R.hint = 0; closeSheet(); refreshReader(); };
+A['t-all'] = () => { R.revealed = R.list.length; closeSheet(); refreshReader(); };
+A['t-restart'] = () => { R.revealed = 1; R.hint = 0; closeSheet(); refreshReader(); window.scrollTo({ top: 0 }); };
+A['t-jump'] = () => A['t-menu']();
+function finishTest() {
+  setTimeout(() => openSheet(`<div class="done-sheet"><span class="okc">${icon('check')}</span><h2>أحسنت!</h2>
+    ${R.sessionMistakes ? `<p class="muted">سجّلت ${ar(R.sessionMistakes)} ${R.sessionMistakes === 1 ? 'خطأ' : 'أخطاء'} في هذا التسميع.</p>` : ''}
+    ${S.done[R.key] ? '' : `<button class="btn lav wide" data-act="seg-done" data-key="${R.key}">${icon('check')} تحديد الفترة كمكتملة</button>`}
+    <button class="btn primary wide" data-act="back">رجوع</button></div>`), 250);
+}
+
+// tapping words in the mushaf
+function onWordTap(span) {
+  if (!R) return;
+  const g = +span.dataset.g;
+  if (R.mode === 'test') {
+    const i = R.order.get(g);
+    if (i !== undefined && i >= R.revealed) { R.revealed = i + 1; R.hint = 0; refreshReader(); if (R.revealed >= R.list.length) finishTest(); return; }
+  }
+  if (!S.settings.recitationMode && R.mode === 'browse') return;
+  const [s, a] = fromGid(g);
+  openSheet(`<p class="muted center">${surahName(s)} · الآية ${ar(a)} · صفحة ${ar(pageOf(g))}</p>
+    <button class="mrow" data-act="w-mistake" data-g="${g}">${icon('alertC')} ${hasMistake(g) ? 'إزالة من الأخطاء' : 'إضافة إلى أخطائي'}</button>
+    <button class="mrow" data-act="w-play" data-g="${g}">${icon('speaker')} استماع للآية</button>`, { title: 'الآية' });
+}
+A['w-mistake'] = (el) => { const added = toggleMistake(+el.dataset.g); if (R && R.mode === 'test') R.sessionMistakes = Math.max(0, R.sessionMistakes + (added ? 1 : -1)); closeSheet(); refreshReader(); toast(added ? 'أُضيفت إلى أخطائي' : 'أُزيلت من أخطائي'); };
+A['w-play'] = (el) => { closeSheet(); playAyahs([+el.dataset.g], S.settings.ayahRepeat); };
+A['play-range'] = () => { closeSheet(); if (R && R.list.length) playAyahs(R.list, S.settings.ayahRepeat, S.settings.rangeRepeat); };
+
+/* ================= audio ================= */
+let audio = null, audioQueue = [];
+function playAyahs(list, ayahRepeat = 1, rangeRepeat = 1) {
+  stopAudio();
+  audioQueue = [];
+  for (let r = 0; r < rangeRepeat; r++) for (const g of list) for (let i = 0; i < ayahRepeat; i++) audioQueue.push(g);
+  audio = new Audio();
+  const next = () => {
+    if (!audioQueue.length) { stopAudio(); return; }
+    const g = audioQueue.shift();
+    audio.src = audioUrl(S.settings.reciter, g);
+    audio.play().catch(() => { toast('تعذّر تشغيل الصوت'); stopAudio(); });
+  };
+  audio.addEventListener('ended', next);
+  audio.addEventListener('error', () => { toast('تعذّر تحميل الصوت'); stopAudio(); });
+  next();
+  showAudioBar();
+}
+function stopAudio() {
+  if (audio) { audio.pause(); audio = null; }
+  audioQueue = [];
+  document.querySelector('.audiobar')?.remove();
+}
+function showAudioBar() {
+  document.querySelector('.audiobar')?.remove();
+  const b = document.createElement('div');
+  b.className = 'audiobar';
+  b.innerHTML = `${icon('speaker')}<span>جارٍ التشغيل…</span><button class="cbtn sm" data-act="stop-audio" aria-label="إيقاف">${icon('stop')}</button>`;
+  document.body.appendChild(b);
+}
+A['stop-audio'] = () => stopAudio();
+
+/* ================= memorization ================= */
+V.hifz = () => {
+  const pl = S.plan;
+  const news = S.newItems.slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+  let planCard;
+  if (pl) {
+    const pct = Math.round(((pl.next - 1) / ayahCount(pl.s)) * 100);
+    planCard = `<a class="card plan" href="#/plan">
+      <div class="row"><b>القرآن · ${surahName(pl.s)}</b>${pl.paused ? '<span class="pill gold">متوقفة</span>' : '<span class="pill teal">نشطة</span>'}${icon('chevL')}</div>
+      <div class="muted">الاستئناف من ${surahName(pl.s)} ${ar(pl.next)} · ${pl.daily ? `${ayahWord(pl.daily)} يوميًا` : 'حرّ · على راحتك'}</div>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <small class="muted">السورة الحالية ${ar(pl.next - 1)}/${ar(ayahCount(pl.s))} آية</small>
+    </a>`;
+  } else {
+    planCard = `<a class="card plan" href="#/plan"><div class="row"><b>لا توجد خطة حفظ</b>${icon('chevL')}</div><div class="muted">أنشئ خطة لتحديد نقطة البداية والكمية اليومية.</div></a>`;
+  }
+  const list = news.map((it) => {
+    const left = S.settings.newDays - diffDays(it.date, today());
+    return `<div class="card nitem"><div class="grow"><b>${surahName(it.s)} ${ar(it.a)}–${ar(it.b)}</b>
+      <small class="muted">حُفظ ${shortFmt.format(parseKey(it.date))} · ${left > 0 ? `يُراجع يوميًا · بقي ${dayWord(left)}` : 'ينضم للبرنامج'}</small></div>
+      <button class="cbtn sm" data-act="open-ayah" data-g="${gid(it.s, it.a)}" aria-label="فتح">${icon('book')}</button>
+      <button class="cbtn sm" data-act="del-new" data-id="${it.id}" aria-label="حذف">${icon('trash')}</button></div>`;
+  }).join('');
+  const grads = S.graduated.slice(-5).reverse().map((it) => `<div class="mini-row">${surahName(it.s)} ${ar(it.a)}–${ar(it.b)} <span class="muted">· انضم ${shortFmt.format(parseKey(it.joined))}</span></div>`).join('');
+  const week = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6));
+  const maxv = Math.max(1, ...week.map((k) => S.memLog[k] || 0));
+  return `<div class="page-pad">
+    <header class="topbar"><span></span><h2>الحفظ</h2><div class="tb-right"><button class="cbtn" data-act="how" aria-label="كيف يعمل">${icon('info')}</button></div></header>
+    ${planCard}
+    <a class="btn primary wide big" href="#/register">${icon('plus')} تسجيل حفظ جديد</a>
+    <div class="card week">${week.map((k) => `<div><i style="height:${((S.memLog[k] || 0) / maxv) * 100}%"></i><small>${ar(S.memLog[k] || 0)}</small><span>${new Intl.DateTimeFormat('ar-EG', { weekday: 'narrow' }).format(parseKey(k))}</span></div>`).join('')}</div>
+    <div class="sec-h"><h2>الجديد</h2><span class="muted">${ar(S.newItems.length)}</span></div>
+    ${list || '<p class="muted pad">لا يوجد حفظ جديد قيد المراجعة اليومية.</p>'}
+    ${grads ? `<div class="sec-h"><h2>انضم إلى برنامجك</h2></div><div class="card">${grads}</div>` : ''}
+  </div>${tabbar('hifz')}`;
+};
+A['del-new'] = (el) => confirmSheet('حذف هذا المقطع من الحفظ الجديد؟', 'حذف', () => {
+  S.newItems = S.newItems.filter((x) => x.id !== el.dataset.id); save(); closeSheet(true); rerender();
+});
+A['open-ayah'] = (el) => go(`mistake?g=${el.dataset.g}`);
+A.how = () => openSheet(`<p class="muted">كل مقطع تحفظه يمرّ بثلاث مراحل، كما في الطريقة المعروفة للحفظ.</p>
+  <div class="stage teal"><b>١ · المقطع الجديد</b><p>كل يوم يقترح عليك التطبيق ما يلي حسب خطتك، وتسجّل ما حفظته فعلًا: كلّه أو بعضه أو أكثر.</p></div><div class="arrow">↓</div>
+  <div class="stage gold"><b>٢ · الجديد</b><p>يعود المقطع كل يوم حتى يُراجَع ${dayWord(S.settings.newDays)}.</p></div><div class="arrow">↓</div>
+  <div class="stage gray"><b>٣ · القديم</b><p>تنضم الآيات إلى محفوظك وإلى برنامج مراجعتك من الدورة القادمة، وتوزَّع على أيام الدورة وفتراتها الخمس.</p></div>
+  <h3 class="sub">يوم في التبويب</h3><p class="muted">تعرض الرئيسية «الحفظ» ثم «للمراجعة» بهذا الترتيب: الفترة الحالية، ثم الجديد، ثم بقية فترات اليوم.</p>`, { title: 'كيف يعمل الحفظ' });
+
+// plan
+let planForm = null;
+V.plan = () => {
+  const pl = S.plan;
+  if (!planForm) planForm = pl ? { ...pl } : { s: 1, next: 1, daily: 0, paused: false, dir: 1 };
+  const f = planForm;
+  return `<div class="page-pad">${topbar(pl ? `القرآن · ${surahName(f.s)}` : 'خطة حفظ جديدة')}
+    <div class="card form">
+      <label class="frow"><span><b>الاستئناف من</b><small class="muted">من هنا يبدأ الجزء التالي</small></span>
+        <select data-act-change="plan-surah">${surahOptions(f.s)}</select></label>
+      <div class="frow"><span>الآية</span>${stepper('plan-next', ar(f.next), { min: f.next <= 1, max: f.next >= ayahCount(f.s) })}</div>
+      <div class="frow"><span>اتجاه الحفظ بعد ختم السورة</span>
+        <select data-act-change="plan-dir"><option value="1" ${f.dir !== -1 ? 'selected' : ''}>السورة التالية</option><option value="-1" ${f.dir === -1 ? 'selected' : ''}>السورة السابقة (من جزء عمّ)</option></select></div>
+    </div>
+    <div class="card"><div class="frow"><span>السورة الحالية</span><span class="muted">${ar(f.next - 1)}/${ar(ayahCount(f.s))} آية</span></div></div>
+    <h3 class="sub">عدد الآيات يوميًا</h3>
+    <div class="card slider-card">
+      <div class="sv">${f.daily ? ayahWord(f.daily) : 'حرّ · على راحتك'}</div>
+      <small class="muted">${f.daily ? 'يقترح عليك التطبيق هذا القدر كل يوم.' : 'احفظ كل يوم ما تشاء. في المصحف تُضاف الآية التالية مع تكرارك.'}</small>
+      <input type="range" min="0" max="30" value="${f.daily}" data-act-input="plan-daily" style="--v:${(f.daily / 30) * 100}%">
+    </div>
+    <button class="btn primary wide" data-act="plan-save">حفظ الخطة</button>
+    ${pl ? `<div class="card"><button class="mrow" data-act="plan-pause">${pl.paused ? 'استئناف الخطة' : 'إيقاف الخطة مؤقتًا'}</button>
+      <button class="mrow danger" data-act="plan-del">حذف الخطة</button></div>` : ''}
+  </div>`;
+};
+V.plan.after = () => {};
+A['plan-save'] = () => { S.plan = { ...planForm }; planForm = null; save(); toast('حُفظت الخطة'); go('hifz'); };
+A['plan-pause'] = () => { S.plan.paused = !S.plan.paused; planForm = null; save(); rerender(); };
+A['plan-del'] = () => confirmSheet('حذف خطة الحفظ؟ لن يُحذف ما سجّلته.', 'حذف الخطة', () => { S.plan = null; planForm = null; save(); closeSheet(true); go('hifz'); });
+
+// register
+let regForm = null;
+V.register = () => {
+  if (!regForm) {
+    const pl = S.plan;
+    const s = pl ? pl.s : 1;
+    const a = pl ? pl.next : 1;
+    const b = pl && pl.daily ? Math.min(ayahCount(s), a + pl.daily - 1) : ayahCount(s);
+    regForm = { s, a, b, off: 0, pre: !!pl };
+  }
+  const f = regForm;
+  const n = f.b - f.a + 1;
+  const when = f.off === 0 ? 'اليوم' : f.off === -1 ? 'أمس' : `قبل ${dayWord(-f.off)}`;
+  return `<div class="page-pad">${topbar('تسجيل')}
+    ${f.pre ? `<div class="note">${icon('info')} عُبّئ مسبقًا بما يلي. عدّله إن لزم.</div>` : ''}
+    <h3 class="sub">السورة</h3>
+    <div class="card"><select class="wide-sel" data-act-change="reg-surah">${surahOptions(f.s)}</select></div>
+    <h3 class="sub">الآيات</h3>
+    <div class="card form">
+      <div class="frow"><span>من</span>${stepper('reg-a', ar(f.a), { min: f.a <= 1, max: f.a >= f.b })}</div>
+      <div class="frow"><span>إلى</span>${stepper('reg-b', ar(f.b), { min: f.b <= f.a, max: f.b >= ayahCount(f.s) })}</div>
+    </div>
+    <h3 class="sub">متى</h3>
+    <div class="card form"><div class="frow"><span>${when}</span>${stepper('reg-off', when, { max: f.off >= 0, min: f.off <= -30 })}</div></div>
+    <p class="muted small">${ayahWord(n)}. ستُراجَع كل يوم حتى ${dayWord(S.settings.newDays)} مراجعة.</p>
+    <a class="card row-card" href="#/mushaf?p=${pageOf(gid(f.s, f.a))}"><span class="grow">فتح الموضع في المصحف</span>${icon('chevL')}</a>
+    <div class="floating"><button class="btn primary big" data-act="reg-save">حفظ · ${surahName(f.s)} ${ar(f.a)}–${ar(f.b)}</button></div>
+  </div>`;
+};
+A['reg-save'] = () => {
+  const f = regForm;
+  const dir = S.plan?.dir || 1;
+  registerNew(f.s, f.a, f.b, addDays(today(), f.off));
+  if (S.plan && dir === -1 && S.plan.s === f.s + 1 && S.plan.next === 1) S.plan.s = Math.max(1, f.s - 1), save();
+  regForm = null;
+  toast('بارك الله لك ✓');
+  go('hifz');
+};
+
+/* ================= mistakes ================= */
+const openGroups = new Set();
+V.mistakes = () => {
+  const by = new Map();
+  for (const m of S.mistakes) { const [s] = fromGid(m.g); if (!by.has(s)) by.set(s, []); by.get(s).push(m); }
+  const keys = [...by.keys()].sort((a, b) => a - b);
+  const html = keys.map((s) => {
+    const items = by.get(s).sort((a, b) => a.g - b.g);
+    const open = openGroups.has(s);
+    return `<button class="grp ${open ? 'open' : ''}" data-act="grp" data-s="${s}">${icon(open ? 'chevD' : 'chevL')}<span class="grow">${ar(s)}. ${surahName(s)}</span><span class="pill teal">${ar(items.length)}</span></button>
+      ${open ? items.map((m) => {
+        const [, a] = fromGid(m.g);
+        return `<div class="card mcard"><div class="row"><span class="pill teal">${ar(s)}:${ar(a)}</span><span class="muted">صفحة ${ar(pageOf(m.g))}</span>
+          <button class="cbtn sm" data-act="del-mis" data-g="${m.g}" aria-label="حذف">${icon('x')}</button></div>
+          <a class="ayah-glyphs" href="#/mistake?g=${m.g}" data-ayah="${m.g}"><span class="muted">…</span></a></div>`;
+      }).join('') : ''}`;
+  }).join('');
+  return `<div class="page-pad">${topbar('أخطائي', { right: S.mistakes.length ? `<button class="cbtn" data-act="del-all-mis" aria-label="حذف الكل">${icon('trash', 'red')}</button>` : '' })}
+    ${html || `<div class="empty">${icon('check', 'big')}<p>لا توجد أخطاء مسجّلة.</p><small class="muted">اضغط على أي آية في المصحف لإضافتها إلى أخطائك، أو سجّل الخطأ أثناء التسميع.</small></div>`}
+  </div>`;
+};
+V.mistakes.after = () => {
+  document.querySelectorAll('[data-ayah]').forEach(async (el) => {
+    const g = +el.dataset.ayah;
+    try { el.innerHTML = await ayahGlyphHtml(g); } catch (e) { el.innerHTML = '<span class="muted">تعذّر التحميل</span>'; }
+  });
+};
+async function ayahGlyphHtml(g) {
+  const p = pageOf(g);
+  const pages = [p];
+  if (p < 604) { const d2 = await loadPage(p + 1); if (d2.l.some((l) => l.c && l.a <= g && l.d.some((x) => l.a + x === g))) pages.push(p + 1); }
+  let html = '';
+  for (const pp of pages) {
+    const d = await loadPage(pp);
+    await loadFont(d.f);
+    let words = '';
+    for (const l of d.l) {
+      if (!l.c) continue;
+      for (let i = 0; i < l.c.length; i++) if (l.a + l.d[i] === g) words += `<span class="${l.t[i] === 'e' ? 'e' : ''}">${glyph(l.c[i])}</span>`;
+    }
+    html += `<span style="font-family:${fontFamily(d.f)}">${words}</span>`;
+  }
+  return html;
+}
+A.grp = (el) => { const s = +el.dataset.s; openGroups.has(s) ? openGroups.delete(s) : openGroups.add(s); rerender(); };
+A['del-mis'] = (el) => { toggleMistake(+el.dataset.g); rerender(); };
+A['del-all-mis'] = () => confirmSheet('حذف جميع الأخطاء المسجّلة؟', 'حذف الكل', () => { S.mistakes = []; save(); closeSheet(true); rerender(); });
+
+/* ================= history ================= */
+let histTab = 'cal', histMonth = null;
+V.history = () => {
+  const t = today();
+  if (!histMonth) histMonth = t.slice(0, 7);
+  const [y, m] = histMonth.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const startOffset = first.getDay(); // 0 = Sunday
+  const gridStart = new Date(y, m - 1, 1 - startOffset);
+  let cells = '';
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(gridStart); d.setDate(gridStart.getDate() + i);
+    const k = keyOf(d);
+    const inMonth = d.getMonth() === m - 1;
+    const st = dayStatus(k);
+    const cls = st === 'done' ? 'ok' : st === 'partial' ? 'part' : st === 'missed' ? 'miss' : st === 'upcoming' ? 'up' : '';
+    cells += `<button class="cell ${cls} ${inMonth ? '' : 'dim'} ${k === t ? 'today' : ''}" data-act="cal-day" data-k="${k}">${ar(d.getDate())}</button>`;
+    if (i === 34 && new Date(gridStart.getTime() + 35 * 86400000).getMonth() !== m - 1) break;
+  }
+  const monthName = new Intl.DateTimeFormat('ar-EG', { month: 'long' }).format(first);
+  const cycles = S.cycles.slice().reverse().map((c) => {
+    const total = c.segs.filter((x) => x.length).length;
+    const done = Object.keys(S.done).filter((k) => k.startsWith(c.n + ':')).length;
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    const active = diffDays(c.start, t) >= 0 && diffDays(c.start, t) < c.days;
+    return `<div class="card cyc"><div class="row"><b>الدورة ${ar(c.n)}</b><span class="pill">${dayWord(c.days)}</span><span class="pill">حفص</span>${active ? '<span class="pill green">نشط</span>' : ''}<span class="grow"></span><b class="teal-t">${ar(pct)}٪</b></div>
+      <small class="muted">${shortFmt.format(parseKey(c.start))} ← ${shortFmt.format(parseKey(cycleEnd(c)))} · ${ar(c.pages)} صفحة</small>
+      <div class="bar"><i style="width:${pct}%"></i></div></div>`;
+  }).join('');
+
+  let body;
+  if (histTab === 'cal') {
+    body = `<div class="card cal">
+      <div class="cal-h"><button class="cbtn" data-act="mon" data-d="-1" aria-label="الشهر السابق">${icon('chevR')}</button>
+        <div><b>${monthName}</b><small class="muted">${ar(y)}</small></div>
+        <button class="cbtn" data-act="mon" data-d="1" aria-label="الشهر التالي">${icon('chevL')}</button></div>
+      <div class="wk">${['أح', 'إث', 'ثل', 'أر', 'خم', 'جم', 'سب'].map((x) => `<span>${x}</span>`).join('')}</div>
+      <div class="grid">${cells}</div>
+      <div class="legend"><span><i class="ok"></i>مكتمل بالكامل</span><span><i class="part"></i>جزئي</span><span><i class="miss"></i>فائت</span><span><i class="up"></i>قادم</span></div>
+    </div>${cycles}`;
+  } else {
+    let periods = 0, pages = 0;
+    for (const k of Object.keys(S.done)) {
+      const sb = segByKey(k); if (!sb) continue;
+      periods++; pages += segWeight(sb.seg);
+    }
+    let streak = 0; let k = t;
+    if (dayStatus(k) !== 'done') k = addDays(k, -1);
+    while (dayStatus(k) === 'done') { streak++; k = addDays(k, -1); }
+    const memAyahs = Object.values(S.memLog).reduce((a, b) => a + b, 0);
+    const st = knownStats();
+    const stat = (v, l) => `<div class="card stat"><b>${v}</b><small class="muted">${l}</small></div>`;
+    body = `<div class="stats">${stat(ar(periods), 'فترة منجزة')}${stat(ar(Math.round(pages)), 'صفحة روجعت')}${stat(ar(streak), 'أيام متتالية')}
+      ${stat(ar(S.mistakes.length), 'خطأ مسجّل')}${stat(ar(memAyahs), 'آية حُفظت')}${stat(ar(Math.round(st.pages)), 'صفحة محفوظة')}</div>${cycles}`;
+  }
+  return `<div class="page-pad">${topbar('السجل', { right: `<button class="pill teal" data-act="mon" data-d="0">اليوم</button>` })}
+    <div class="seg"><button class="${histTab === 'cal' ? 'on' : ''}" data-act="htab" data-t="cal">التقويم</button><button class="${histTab === 'stats' ? 'on' : ''}" data-act="htab" data-t="stats">الإحصائيات</button></div>
+    ${body}</div>`;
+};
+A.htab = (el) => { histTab = el.dataset.t; rerender(); };
+A.mon = (el) => {
+  const d = +el.dataset.d;
+  if (!d) histMonth = today().slice(0, 7);
+  else { const [y, m] = histMonth.split('-').map(Number); const n = new Date(y, m - 1 + d, 1); histMonth = keyOf(n).slice(0, 7); }
+  histTab = 'cal'; rerender();
+};
+A['cal-day'] = (el) => {
+  const k = el.dataset.k;
+  if (!dayPeriods(k)) return toast('لا توجد مراجعة في هذا اليوم');
+  homeDate = k === today() ? null : k;
+  go('home');
+};
+
+/* ================= settings ================= */
+V.settings = () => {
+  const st = knownStats();
+  const row = (href, ic, title, sub = '') => `<a class="srow" href="#/${href}"><span class="ricon">${icon(ic)}</span><span class="grow"><b>${title}</b>${sub ? `<small class="muted">${sub}</small>` : ''}</span>${icon('chevL')}</a>`;
+  return `<div class="page-pad">
+    <header class="topbar"><span></span><h2>الإعدادات</h2><span></span></header>
+    <div class="card list">
+      ${row('program', 'cal', 'برنامجي', `دورة ${dayWord(S.settings.cycleDays)} · ${ar(Math.round(st.pages))} صفحة`)}
+      ${row('known', 'list', 'معارفي', `${ar(st.surahs)} سورة · ${arNum(st.pct, 0)}٪ من القرآن`)}
+      ${row('display', 'book', 'نمط العرض', 'مصحف المدينة · وضع التلاوة')}
+      ${row('hifzset', 'brain', 'إعدادات الحفظ', `الجديد ${dayWord(S.settings.newDays)} · التسميع والاستماع`)}
+    </div>
+    <div class="card list">
+      ${row('mistakes', 'alertC', 'أخطائي', ar(S.mistakes.length))}
+      ${row('history', 'chart', 'السجل والإحصائيات')}
+    </div>
+    <div class="card list">
+      <button class="srow" data-act="export"><span class="ricon">${icon('down')}</span><span class="grow"><b>تصدير نسخة احتياطية</b><small class="muted">ملف JSON بكل بياناتك</small></span></button>
+      <label class="srow"><span class="ricon">${icon('up')}</span><span class="grow"><b>استيراد نسخة احتياطية</b></span><input type="file" accept="application/json,.json" hidden data-act-change="import"></label>
+      <button class="srow danger" data-act="reset-all"><span class="ricon">${icon('trash')}</span><span class="grow"><b>مسح كل البيانات</b></span></button>
+    </div>
+    <p class="muted small center">البيانات محفوظة على جهازك فقط. خط المصحف: مصحف المدينة النبوية (مجمع الملك فهد)، والتلاوة من everyayah.com.</p>
+  </div>${tabbar('settings')}`;
+};
+A.export = () => {
+  const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `taahud-backup-${today()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+A.import = (el) => {
+  const file = el.files[0]; if (!file) return;
+  file.text().then((txt) => {
+    const obj = JSON.parse(txt);
+    if (!obj || typeof obj !== 'object' || !obj.settings) throw new Error('bad');
+    replaceState(obj); toast('تم الاستيراد'); render();
+  }).catch(() => toast('ملف غير صالح'));
+};
+A['reset-all'] = () => confirmSheet('سيُحذف كل شيء: محفوظك والدورات والأخطاء والسجل. لا يمكن التراجع.', 'مسح كل البيانات', () => { resetAll(); closeSheet(true); go('home'); });
+
+// program
+V.program = () => {
+  const st = knownStats();
+  const s = S.settings;
+  const scopeRanges = knownRangesGid();
+  const scopePages = scopeRanges.reduce((t, [a, b]) => t + weightOf2(a, b), 0);
+  const perPeriod = scopePages / (s.cycleDays * 5);
+  const hours = [];
+  for (let h = 0; h < 24; h++) hours.push(`<option value="${h}" ${h === s.dayStartHour ? 'selected' : ''}>${ar(String(h).padStart(2, '0'))}:٠٠</option>`);
+  return `<div class="page-pad">${topbar('برنامجي')}
+    <h3 class="sub">معارفي</h3>
+    <a class="card stats3" href="#/known"><div><b>${ar(st.surahs)}</b><small>سورة</small></div><div><b>${ar(Math.round(st.pages))}</b><small>صفحة</small></div><div><b>${arNum(st.pct, 0)}٪</b><small>من القرآن</small></div></a>
+    <h3 class="sub">نطاق البرنامج</h3>
+    <div class="card form">
+      <button class="frow" data-act="scope"><span>النطاق</span><span class="muted">${s.scope ? `${ar(s.scope.length)} سورة` : 'الكل'} ${icon('chevL')}</span></button>
+      <div class="frow"><span>ترتيب عشوائي للسور</span>${toggle('randomOrder', s.randomOrder)}</div>
+    </div>
+    <p class="muted small">اختر الجزء الذي تريد إدخاله في الدورة القادمة من محفوظاتك. الترتيب العشوائي يمزج كتل السور مع الحفاظ على تسلسل الآيات داخل كل فترة.</p>
+    <h3 class="sub">مدة الدورة</h3>
+    <div class="card slider-card">
+      <div class="sv">${dayWord(s.cycleDays)}</div>
+      <small class="muted">≈ ${arNum(perPeriod)} صفحة لكل فترة · ${arNum(perPeriod * 5)} صفحة يوميًا</small>
+      <input type="range" min="1" max="60" value="${s.cycleDays}" data-act-input="cycleDays" style="--v:${((s.cycleDays - 1) / 59) * 100}%">
+    </div>
+    <h3 class="sub">الإيقاع اليومي</h3>
+    <div class="card form">
+      <div class="frow"><span>الوقت لكل صفحة</span>${stepper('mpp', s.minutesPerPage ? `${ar(s.minutesPerPage)} د` : 'معطّل', { min: !s.minutesPerPage, max: s.minutesPerPage >= 15 })}</div>
+      <label class="frow"><span>تغيير اليوم</span><select data-act-change="dayStartHour">${hours.join('')}</select></label>
+    </div>
+    <p class="muted small">قدّر متوسط الوقت لمراجعة صفحة واحدة لعرض الوقت المقدّر لكل فترة. سيتم إعادة تعيين يوم المراجعة في هذه الساعة؛ مثلًا إذا اخترت ٠٤:٠٠ فما تراجعه بعد منتصف الليل يُحسب لليوم السابق.</p>
+    <div class="card"><button class="mrow" data-act="restart-cycle">${icon('undo')} بدء دورة جديدة من اليوم بالإعدادات الحالية</button></div>
+    <p class="muted small">تُطبَّق مدة الدورة والنطاق على الدورة القادمة تلقائيًا، أو فورًا عند بدء دورة جديدة.</p>
+  </div>`;
+};
+const weightOf2 = (a, b) => META.prefixW[b] - META.prefixW[a - 1];
+A['restart-cycle'] = () => confirmSheet('ستنتهي الدورة الحالية اليوم وتبدأ دورة جديدة تشمل محفوظك الحالي. يبقى سجل ما أنجزته.', 'بدء دورة جديدة', () => { restartCycle(); closeSheet(true); toast('بدأت دورة جديدة'); go('home'); }, false);
+A.scope = () => {
+  const sel = new Set(S.settings.scope || []);
+  let h = `<button class="mrow" data-act="scope-all">${S.settings.scope ? '' : icon('check')} الكل</button>`;
+  for (let s = 1; s <= 114; s++) {
+    if (!S.known[s]) continue;
+    h += `<label class="irow"><input type="checkbox" value="${s}" ${sel.has(s) ? 'checked' : ''} class="scope-cb"><span class="num">${ar(s)}</span><b class="grow">${surahName(s)}</b></label>`;
+  }
+  openSheet(h + '<button class="btn primary wide" data-act="scope-save">تطبيق</button>', { title: 'النطاق', cls: 'tall' });
+};
+A['scope-all'] = () => { S.settings.scope = null; save(); closeSheet(true); rerender(); };
+A['scope-save'] = () => {
+  const v = [...document.querySelectorAll('.scope-cb:checked')].map((x) => +x.value);
+  S.settings.scope = v.length ? v : null; save(); closeSheet(true); rerender();
+};
+
+// known surahs editor
+let knownDraft = null;
+const openKnown = new Set();
+const fmtRanges = (rs) => rs.map(([a, b]) => (a === b ? ar(a) : `${ar(a)}-${ar(b)}`)).join('، ');
+function parseRanges(txt, max) {
+  const t = txt.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[،,]/g, ' ');
+  const out = [];
+  for (const part of t.split(/\s+/).filter(Boolean)) {
+    const m = part.match(/^(\d+)(?:[-–](\d+))?$/);
+    if (!m) return null;
+    let a = +m[1], b = m[2] ? +m[2] : a;
+    if (a > b) [a, b] = [b, a];
+    if (a < 1 || b > max) return null;
+    out.push([a, b]);
+  }
+  return out;
+}
+V.known = () => {
+  if (!knownDraft) knownDraft = JSON.parse(JSON.stringify(S.known));
+  const n = Object.keys(knownDraft).length;
+  let rows = '';
+  for (let s = 1; s <= 114; s++) {
+    const rs = knownDraft[s];
+    const full = rs && rs.length === 1 && rs[0][0] === 1 && rs[0][1] === ayahCount(s);
+    const part = rs && !full;
+    const open = openKnown.has(s);
+    rows += `<div class="krow ${open ? 'open' : ''}">
+      <button class="kcb ${full ? 'on' : part ? 'part' : ''}" data-act="k-toggle" data-s="${s}" aria-label="تحديد">${full ? icon('check') : part ? icon('minus') : ''}</button>
+      <span class="num">${ar(s)}</span><b class="grow">${surahName(s)}</b>
+      <small class="muted">${part ? fmtRanges(rs) : ayahWord(ayahCount(s))}</small>
+      <button class="cbtn sm" data-act="k-open" data-s="${s}" aria-label="تفاصيل">${icon(open ? 'chevD' : 'chevL')}</button>
+    </div>
+    ${open ? `<div class="kedit"><small class="muted">الآيات المحفوظة (مثال: ١-٨١ أو ١-١٠، ٢٠-٣٠)</small>
+      <div class="two"><input type="text" inputmode="numeric" id="kin-${s}" value="${rs ? fmtRanges(rs).replace(/، /g, ', ') : ''}" placeholder="١-${ar(ayahCount(s))}"><button class="btn ghost" data-act="k-apply" data-s="${s}">تطبيق</button></div></div>` : ''}`;
+  }
+  return `<div class="page-pad">${topbar('معارفي', { right: `<div class="pill-group"><button class="cbtn" data-act="k-save" aria-label="حفظ">${icon('check')}</button><button class="cbtn" data-act="k-reset" aria-label="تراجع">${icon('undo')}</button></div>` })}
+    <div class="two"><button class="btn ghost" data-act="k-all">تحديد الكل</button><button class="btn ghost" data-act="k-none">إلغاء الكل</button><button class="btn ghost" data-act="k-amma">جزء عمّ</button></div>
+    <div class="card klist">${rows}</div>
+    <div class="floating"><button class="btn primary big" data-act="k-save">حفظ (${ar(n)}/${ar(114)})</button></div>
+  </div>`;
+};
+A['k-toggle'] = (el) => {
+  const s = +el.dataset.s;
+  const rs = knownDraft[s];
+  const full = rs && rs.length === 1 && rs[0][0] === 1 && rs[0][1] === ayahCount(s);
+  if (full) delete knownDraft[s]; else knownDraft[s] = [[1, ayahCount(s)]];
+  rerender();
+};
+A['k-open'] = (el) => { const s = +el.dataset.s; openKnown.has(s) ? openKnown.delete(s) : openKnown.add(s); rerender(); };
+A['k-apply'] = (el) => {
+  const s = +el.dataset.s;
+  const v = document.getElementById('kin-' + s).value.trim();
+  if (!v) { delete knownDraft[s]; rerender(); return; }
+  const rs = parseRanges(v, ayahCount(s));
+  if (!rs) return toast('صيغة غير صحيحة');
+  knownDraft[s] = rs; openKnown.delete(s); rerender();
+};
+A['k-all'] = () => { for (let s = 1; s <= 114; s++) knownDraft[s] = [[1, ayahCount(s)]]; rerender(); };
+A['k-none'] = () => { knownDraft = {}; rerender(); };
+A['k-amma'] = () => { for (let s = 78; s <= 114; s++) knownDraft[s] = [[1, ayahCount(s)]]; rerender(); };
+A['k-reset'] = () => { knownDraft = null; rerender(); };
+A['k-save'] = () => {
+  // normalise via addKnown-equivalent
+  const out = {};
+  for (const [s, rs] of Object.entries(knownDraft)) {
+    const sorted = rs.slice().sort((a, b) => a[0] - b[0]);
+    const m = [];
+    for (const r of sorted) { const l = m[m.length - 1]; if (l && r[0] <= l[1] + 1) l[1] = Math.max(l[1], r[1]); else m.push([...r]); }
+    if (m.length) out[s] = m;
+  }
+  const hadCycle = S.cycles.length > 0;
+  S.known = out;
+  knownDraft = null;
+  save();
+  if (!hadCycle) { tick(); toast('حُفظ — بدأت دورتك الأولى'); go('home'); return; }
+  confirmSheet('حُفظ محفوظك. هل تريد بدء دورة جديدة الآن لتشمل التغييرات؟ (وإلا تُطبّق من الدورة القادمة)', 'بدء دورة جديدة', () => { restartCycle(); closeSheet(true); go('home'); }, false);
+  rerender();
+};
+
+// display
+V.display = () => {
+  const s = S.settings;
+  return `<div class="page-pad">${topbar('نمط العرض')}
+    <h3 class="sub">حفص</h3>
+    <div class="mushaf-pick"><div class="mp on"><span class="okb">${icon('check')}</span><div class="mp-prev" id="mp-prev"></div><b>المدينة (١٤٤١هـ)</b><small>خط مجمع الملك فهد · ٦٠٤ صفحة</small></div></div>
+    <h3 class="sub">المراجعة</h3>
+    <div class="card form">
+      <div class="frow"><span><b>وضع التلاوة</b><small class="muted">إظهار أدوات التسجيل والمراجعة الذاتية في المصحف عند الضغط على الآية</small></span>${toggle('recitationMode', s.recitationMode)}</div>
+      <div class="frow"><span><b>تمييز المراجعة</b><small class="muted">تمييز الآيات عند الفتح من فترة المراجعة</small></span>${toggle('highlightReview', s.highlightReview)}</div>
+      <div class="frow"><span><b>الأخطاء</b><small class="muted">إضافة وعرض أخطائك محاطة باللون الأحمر</small></span>${toggle('showMistakes', s.showMistakes)}</div>
+    </div>
+  </div>`;
+};
+V.display.after = async () => {
+  const host = document.getElementById('mp-prev');
+  try { const pg = await buildPage(1); host.appendChild(pg); fitPage(pg); } catch (e) { host.textContent = ''; }
+};
+
+// hifz settings
+const RECITERS = [
+  ['Alafasy_128kbps', 'مشاري العفاسي'],
+  ['Husary_128kbps', 'محمود خليل الحصري'],
+  ['Husary_Muallim_128kbps', 'الحصري (المعلّم)'],
+  ['Minshawy_Murattal_128kbps', 'محمد صديق المنشاوي'],
+  ['Abdul_Basit_Murattal_192kbps', 'عبد الباسط عبد الصمد'],
+  ['Ayman_Sowaid_64kbps', 'أيمن سويد'],
+];
+V.hifzset = () => {
+  const s = S.settings;
+  const times = (n) => (n === 1 ? 'مرة واحدة' : n === 2 ? 'مرتان' : `${ar(n)} مرات`);
+  return `<div class="page-pad">${topbar('إعدادات الحفظ')}
+    <h3 class="sub">المراجعة</h3>
+    <div class="card form">
+      <div class="frow"><span>الجديد · المراجعة اليومية</span>${stepper('newDays', dayWord(s.newDays), { min: s.newDays <= 1, max: s.newDays >= 60 })}</div>
+    </div>
+    <p class="muted small">مدة بقاء ما حفظته حديثًا في المراجعة اليومية قبل أن ينضم إلى برنامج المراجعة.</p>
+    <h3 class="sub">التسميع في المصحف</h3>
+    <div class="card form">
+      <label class="frow"><span>القارئ</span><select data-act-change="reciter">${RECITERS.map(([id, n]) => `<option value="${id}" ${id === s.reciter ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <div class="frow"><span>كل آية</span>${stepper('ayahRepeat', times(s.ayahRepeat), { min: s.ayahRepeat <= 1, max: s.ayahRepeat >= 10 })}</div>
+      <div class="frow"><span>المقطع كاملًا</span>${stepper('rangeRepeat', times(s.rangeRepeat), { min: s.rangeRepeat <= 1, max: s.rangeRepeat >= 10 })}</div>
+    </div>
+    <p class="muted small">عدد مرات تكرار الاستماع لكل آية وللمقطع كاملًا.</p>
+  </div>`;
+};
+
+/* ================= generic actions ================= */
+A.back = () => { closeSheet(true); if (navDepth > 0) { navDepth -= 2; history.back(); } else go('home'); };
+A['close-sheet'] = () => closeSheet();
+A['confirm-ok'] = () => { const f = window.__confirm; window.__confirm = null; f && f(); };
+A.toggle = (el) => {
+  const id = el.dataset.id;
+  S.settings[id] = !S.settings[id];
+  save(); rerender();
+};
+A.step = (el) => {
+  const id = el.dataset.id, d = +el.dataset.d;
+  const s = S.settings;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  switch (id) {
+    case 'plan-next': planForm.next = clamp(planForm.next + d, 1, ayahCount(planForm.s)); break;
+    case 'reg-a': regForm.a = clamp(regForm.a + d, 1, regForm.b); regForm.pre = false; break;
+    case 'reg-b': regForm.b = clamp(regForm.b + d, regForm.a, ayahCount(regForm.s)); regForm.pre = false; break;
+    case 'reg-off': regForm.off = clamp(regForm.off + d, -30, 0); break;
+    case 'mpp': s.minutesPerPage = clamp(s.minutesPerPage + d, 0, 15); save(); break;
+    case 'newDays': s.newDays = clamp(s.newDays + d, 1, 60); save(); break;
+    case 'ayahRepeat': s.ayahRepeat = clamp(s.ayahRepeat + d, 1, 10); save(); break;
+    case 'rangeRepeat': s.rangeRepeat = clamp(s.rangeRepeat + d, 1, 10); save(); break;
+  }
+  rerender();
+};
+const CH = {
+  'plan-surah': (v) => { planForm.s = +v; planForm.next = 1; },
+  'plan-dir': (v) => { planForm.dir = +v; },
+  'reg-surah': (v) => { regForm.s = +v; regForm.a = 1; regForm.b = ayahCount(+v); regForm.pre = false; },
+  dayStartHour: (v) => { S.settings.dayStartHour = +v; save(); },
+  reciter: (v) => { S.settings.reciter = v; save(); },
+};
+const IN = {
+  'plan-daily': (v) => { planForm.daily = +v; },
+  cycleDays: (v) => { S.settings.cycleDays = +v; save(); },
+};
+
+document.addEventListener('click', (e) => {
+  const w = e.target.closest('.reader .w');
+  if (w && !e.target.closest('[data-act]')) { onWordTap(w); return; }
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const f = A[el.dataset.act];
+  if (f) { e.preventDefault(); f(el, e); }
+});
+document.addEventListener('change', (e) => {
+  const el = e.target.closest('[data-act-change]');
+  if (!el) return;
+  const k = el.dataset.actChange;
+  if (k === 'import') return A.import(el);
+  CH[k] && CH[k](el.value);
+  rerender();
+});
+document.addEventListener('input', (e) => {
+  const el = e.target.closest('[data-act-input]');
+  if (!el) return;
+  IN[el.dataset.actInput](el.value);
+  // update labels without losing the drag: rerender on change instead
+  el.style.setProperty('--v', ((el.value - el.min) / (el.max - el.min)) * 100 + '%');
+  const card = el.closest('.slider-card');
+  if (card) {
+    const view = V[current.path];
+    const tmp = document.createElement('div');
+    tmp.innerHTML = view(current.q);
+    const fresh = tmp.querySelectorAll('.slider-card')[[...document.querySelectorAll('.slider-card')].indexOf(card)];
+    if (fresh) { card.querySelector('.sv').innerHTML = fresh.querySelector('.sv').innerHTML; card.querySelector('small').innerHTML = fresh.querySelector('small').innerHTML; }
+  }
+});
+
+// re-check the date every minute (day rollover)
+let lastDay = null;
+setInterval(() => { const t = today(); if (lastDay && t !== lastDay && current?.path === 'home') render(); lastDay = t; }, 60000);
+onChange(() => {});
+
+loadMeta().then(() => { lastDay = today(); render(); }).catch(() => {
+  app.innerHTML = '<div class="loading err">تعذّر تحميل البيانات.</div>';
+});
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
