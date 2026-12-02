@@ -717,7 +717,30 @@ A['del-mis'] = (el) => { toggleMistake(+el.dataset.g); rerender(); };
 A['del-all-mis'] = () => confirmSheet('حذف جميع الأخطاء المسجّلة؟', 'حذف الكل', () => { S.mistakes = []; save(); closeSheet(true); rerender(); });
 
 /* ================= history ================= */
-let histTab = 'cal', histMonth = null;
+let histTab = 'cal', histMonth = null, histDay = null;
+const weekdayFmt = new Intl.DateTimeFormat('ar-EG', { weekday: 'long' });
+function dayDetails(k) {
+  const t = today();
+  const ps = dayPeriods(k);
+  const head = `<div class="dd-h"><div><b>${weekdayFmt.format(parseKey(k))} ${greg(k)}</b><small class="muted">${hijri(k)}</small></div>`;
+  if (!ps) return `<div class="card dday">${head}</div><p class="muted">لا توجد أوراد في هذا اليوم.</p></div>`;
+  const st = dayStatus(k);
+  const stLabel = { done: ['teal', 'مكتمل'], partial: ['gold', 'جزئي'], missed: ['red', 'فائت · مؤجَّل'], upcoming: ['lav', k === t ? 'اليوم' : 'قادم'] }[st] || ['', ''];
+  const real = ps.filter((p) => p.seg.length);
+  let range = '';
+  if (real.length) {
+    const [s1, a1] = fromGid(real[0].seg[0][0]);
+    const lastSeg = real[real.length - 1].seg;
+    const [s2, a2] = fromGid(lastSeg[lastSeg.length - 1][1]);
+    const w = real.reduce((x, p) => x + segWeight(p.seg), 0);
+    range = `<div class="dd-range"><small class="muted">${k < t ? 'ما رُوجع' : 'أوراد اليوم'}</small>
+      <div>من <b>${surahName(s1)} ${ar(a1)}</b> إلى <b>${surahName(s2)} ${ar(a2)}</b></div><small class="muted">${pagesLabel(w)} صفحة</small></div>`;
+  }
+  const rows = ps.map((p) => `<div class="dd-row ${p.done ? 'ok' : ''} ${p.postponed ? 'post' : ''}"><span class="dd-p">${PERIOD_NAMES[p.p]}</span>
+    <span class="grow">${p.postponed ? 'أُجِّل إلى الفترة التالية' : segFirstLast(p.seg)}</span>${p.done ? icon('check') : p.postponed ? icon('undo') : ''}</div>`).join('');
+  const note = k > t ? '<small class="muted">تقديرية: تتأخر إذا فات ورد قبلها.</small>' : '';
+  return `<div class="card dday">${head}<span class="pill ${stLabel[0]}">${stLabel[1]}</span></div>${range}${rows}${note}</div>`;
+}
 V.history = () => {
   const t = today();
   if (!histMonth) histMonth = t.slice(0, 7);
@@ -732,7 +755,7 @@ V.history = () => {
     const inMonth = d.getMonth() === m - 1;
     const st = dayStatus(k);
     const cls = st === 'done' ? 'ok' : st === 'partial' ? 'part' : st === 'missed' ? 'miss' : st === 'upcoming' ? 'up' : '';
-    cells += `<button class="cell ${cls} ${inMonth ? '' : 'dim'} ${k === t ? 'today' : ''}" data-act="cal-day" data-k="${k}">${ar(d.getDate())}</button>`;
+    cells += `<button class="cell ${cls} ${inMonth ? '' : 'dim'} ${k === t ? 'today' : ''} ${k === (histDay || t) ? 'sel' : ''}" data-act="cal-day" data-k="${k}">${ar(d.getDate())}</button>`;
     if (i === 34 && new Date(gridStart.getTime() + 35 * 86400000).getMonth() !== m - 1) break;
   }
   const monthName = new Intl.DateTimeFormat('ar-EG', { month: 'long' }).format(first);
@@ -757,7 +780,7 @@ V.history = () => {
       <div class="wk">${['أح', 'إث', 'ثل', 'أر', 'خم', 'جم', 'سب'].map((x) => `<span>${x}</span>`).join('')}</div>
       <div class="grid">${cells}</div>
       <div class="legend"><span><i class="ok"></i>مكتمل بالكامل</span><span><i class="part"></i>جزئي</span><span><i class="miss"></i>فائت (مؤجَّل)</span><span><i class="up"></i>قادم</span></div>
-    </div>${cycles}`;
+    </div>${dayDetails(histDay || t)}${cycles}`;
   } else {
     let periods = 0, pages = 0;
     for (const k of Object.keys(S.done)) {
@@ -780,16 +803,11 @@ V.history = () => {
 A.htab = (el) => { histTab = el.dataset.t; rerender(); };
 A.mon = (el) => {
   const d = +el.dataset.d;
-  if (!d) histMonth = today().slice(0, 7);
+  if (!d) { histMonth = today().slice(0, 7); histDay = null; }
   else { const [y, m] = histMonth.split('-').map(Number); const n = new Date(y, m - 1 + d, 1); histMonth = keyOf(n).slice(0, 7); }
   histTab = 'cal'; rerender();
 };
-A['cal-day'] = (el) => {
-  const k = el.dataset.k;
-  if (!dayPeriods(k)) return toast('لا توجد مراجعة في هذا اليوم');
-  homeDate = k === today() ? null : k;
-  go('home');
-};
+A['cal-day'] = (el) => { histDay = el.dataset.k; rerender(); };
 
 /* ================= settings ================= */
 V.settings = () => {
@@ -865,7 +883,7 @@ V.program = () => {
     <p class="muted small">قدّر متوسط الوقت لمراجعة صفحة واحدة لعرض الوقت المقدّر لكل فترة. سيتم إعادة تعيين يوم المراجعة في هذه الساعة؛ مثلًا إذا اخترت ٠٤:٠٠ فما تراجعه بعد منتصف الليل يُحسب لليوم السابق.</p>
     <h3 class="sub">بدء دورة جديدة</h3>
     <div class="card form">
-      <label class="frow"><span><b>البداية من صفحة</b><small class="muted">اتركها فارغة للبدء من أول محفوظك. تُكمل الدورة إلى آخر المحفوظ ثم تعود لأوله.</small></span>
+      <label class="frow"><span><b>البداية من صفحة</b><small class="muted">اتركها فارغة للبدء من أول محفوظك. إن كتبت صفحة يُحسب ما قبلها مُراجَعًا في الأيام السابقة من الدورة، ويبدأ فجر اليوم منها إلى آخر المحفوظ.</small></span>
         <input type="number" id="from-page" min="1" max="604" inputmode="numeric" placeholder="١" style="width:96px;text-align:center"></label>
       <button class="mrow" data-act="restart-cycle">${icon('undo')} بدء دورة جديدة من فجر اليوم</button>
     </div>
@@ -878,8 +896,8 @@ A['restart-cycle'] = () => {
   const pg = raw ? +raw : 0;
   if (raw && !(pg >= 1 && pg <= 604)) { toast('رقم صفحة غير صحيح'); return; }
   const fromG = pg ? firstGidOfPage(pg) : null;
-  const where = pg ? ` تبدأ من صفحة ${ar(pg)} (${surahName(fromGid(fromG)[0])} ${ar(fromGid(fromG)[1])})` : '';
-  confirmSheet(`ستُلغى بقية الدورة الحالية وتبدأ دورة جديدة من فجر اليوم${where} تشمل محفوظك الحالي. يبقى سجل ما أنجزته.`, 'بدء دورة جديدة', () => { restartCycle(fromG); closeSheet(true); toast('بدأت دورة جديدة'); go('home'); }, false);
+  const where = pg ? `، ويبدأ فجر اليوم من صفحة ${ar(pg)} (${surahName(fromGid(fromG)[0])} ${ar(fromGid(fromG)[1])}) ويُحسب ما قبلها مُراجَعًا من الدورة` : '';
+  confirmSheet(`ستُلغى بقية الدورة الحالية وتبدأ دورة جديدة تشمل محفوظك الحالي${where}. يبقى سجل ما أنجزته.`, 'بدء دورة جديدة', () => { restartCycle(fromG); closeSheet(true); toast('بدأت دورة جديدة'); go('home'); }, false);
 };
 A.scope = () => {
   const sel = new Set(S.settings.scope || []);

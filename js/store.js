@@ -122,19 +122,54 @@ function seededShuffle(arr, seed) {
   for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
   return arr;
 }
+// split ordered gid ranges into n portions of (about) equal page weight, at ayah boundaries
+function splitRanges(ranges, nSeg) {
+  const segs = Array.from({ length: nSeg }, () => []);
+  if (!nSeg) return segs;
+  const total = ranges.reduce((t, [a, b]) => t + weightOf(a, b), 0);
+  const target = total / nSeg;
+  let acc = 0, k = 0, seen = 0;
+  const totalAyahs = ranges.reduce((t, [a, b]) => t + b - a + 1, 0);
+  for (const [a, b] of ranges) {
+    for (let g = a; g <= b; g++) {
+      const w = weightOf(g, g);
+      // move to next segment when this one reached its share (keep enough ayahs for later segments)
+      if (k < nSeg - 1 && segs[k].length && acc + w / 2 > target * (k + 1)) k++;
+      // if there are fewer ayahs than segments, spread one by one
+      if (totalAyahs - seen <= nSeg - 1 - k && k < nSeg - 1 && segs[k].length) k++;
+      const seg = segs[k];
+      const last = seg[seg.length - 1];
+      if (last && last[1] + 1 === g) last[1] = g; else seg.push([g, g]);
+      acc += w; seen++;
+    }
+  }
+  return segs;
+}
+
+// fromG: the cycle is already under way and today's Fajr starts at this ayah. The memorized
+// part before it counts as reviewed during the cycle's earlier days (c.carried portions).
 export function buildCycle(start, fromG = null) {
   const days = S.settings.cycleDays;
   let ranges = knownRangesGid();
   if (!ranges.length) return null;
-  if (fromG && !S.settings.randomOrder) {
-    // start the cycle at a given position (e.g. a page) and wrap around to the beginning
+  const nSeg = days * PERIODS;
+  const total = ranges.reduce((t, [a, b]) => t + weightOf(a, b), 0);
+  const n = (S.cycles[S.cycles.length - 1]?.n || 0) + 1;
+  if (fromG) {
     const after = [], before = [];
     for (const [a, b] of ranges) {
       if (b < fromG) before.push([a, b]);
       else if (a >= fromG) after.push([a, b]);
       else { before.push([a, fromG - 1]); after.push([fromG, b]); }
     }
-    ranges = [...after, ...before];
+    const wB = before.reduce((t, [a, b]) => t + weightOf(a, b), 0);
+    if (before.length && after.length) {
+      // whole days only, and at least one day left
+      const daysB = Math.min(days - 1, Math.max(1, Math.round((days * wB) / total)));
+      const nB = daysB * PERIODS;
+      const segs = [...splitRanges(before, nB), ...splitRanges(after, nSeg - nB)];
+      return { n, start: addDays(start, -daysB), days, periods: PERIODS, segs, pages: Math.round(total), carried: nB };
+    }
   }
   if (S.settings.randomOrder) {
     // split by surah blocks then shuffle the blocks; ayah order inside each block is kept
@@ -150,28 +185,7 @@ export function buildCycle(start, fromG = null) {
     }
     ranges = seededShuffle(blocks, (S.cycles.length + 1) * 7919 + days);
   }
-  const total = ranges.reduce((t, [a, b]) => t + weightOf(a, b), 0);
-  const nSeg = days * PERIODS;
-  const target = total / nSeg;
-  const segs = Array.from({ length: nSeg }, () => []);
-  let acc = 0, k = 0;
-  const totalAyahs = ranges.reduce((t, [a, b]) => t + b - a + 1, 0);
-  let seen = 0;
-  for (const [a, b] of ranges) {
-    for (let g = a; g <= b; g++) {
-      const w = weightOf(g, g);
-      // move to next segment when this one reached its share (keep enough ayahs for later segments)
-      if (k < nSeg - 1 && segs[k].length && acc + w / 2 > target * (k + 1)) k++;
-      // if there are fewer ayahs than segments, spread one by one
-      if (totalAyahs - seen <= nSeg - 1 - k && k < nSeg - 1 && segs[k].length) k++;
-      const seg = segs[k];
-      const last = seg[seg.length - 1];
-      if (last && last[1] + 1 === g) last[1] = g; else seg.push([g, g]);
-      acc += w; seen++;
-    }
-  }
-  const n = (S.cycles[S.cycles.length - 1]?.n || 0) + 1;
-  return { n, start, days, periods: PERIODS, segs, pages: Math.round(total) };
+  return { n, start, days, periods: PERIODS, segs: splitRanges(ranges, nSeg), pages: Math.round(total) };
 }
 export const segWeight = (seg) => seg.reduce((t, [a, b]) => t + weightOf(a, b), 0);
 export const segParts = (seg) => rangesToSurahParts(seg);
@@ -191,6 +205,8 @@ const firstStart = () => S.cycles[0]?.start;
 // keep completed portions a prefix of the queue (older versions could leave gaps)
 function compactDone() {
   const q = queue();
+  const k = Object.keys(S.done).length;
+  if (q.slice(0, k).every((x) => S.done[x.key])) return false; // already in order
   const dates = q.map((x) => S.done[x.key]).filter(Boolean).sort();
   const want = {};
   dates.forEach((d, i) => { want[q[i].key] = d; });
@@ -260,7 +276,11 @@ export function restartCycle(fromG = null) {
   for (const c of S.cycles) c.segs = c.segs.map((seg, idx) => (S.done[`${c.n}:${idx}`] ? seg : []));
   S.cycles = S.cycles.filter((c) => c.segs.some((x) => x.length));
   const c = buildCycle(today(), fromG);
-  if (c) S.cycles.push(c);
+  if (c) {
+    S.cycles.push(c);
+    // the part before the start position counts as done on the cycle's earlier days
+    for (let i = 0; i < (c.carried || 0); i++) if (c.segs[i].length) S.done[`${c.n}:${i}`] = addDays(c.start, Math.floor(i / PERIODS));
+  }
   save();
   tick();
 }

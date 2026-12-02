@@ -369,3 +369,16 @@ input[type=range]::-moz-range-thumb { width: 54px; height: 36px; border-radius: 
 .cyc .late { display: block; color: var(--gold); margin-top: 2px; }
 .parts .ic { width: 18px; height: 18px; color: var(--teal); vertical-align: -3px; }
 .late-t { color: var(--gold); font-size: 12px; }
+
+.cell.sel { box-shadow: 0 0 0 2px var(--teal) inset; }
+.dday .dd-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+.dday .dd-h b { display: block; font-size: 18px; }
+.dd-range { background: var(--card2); border-radius: 16px; padding: 12px 14px; margin-bottom: 8px; }
+.dd-range > div { font-size: 19px; margin: 2px 0; }
+.dd-range b { color: var(--teal); font-weight: 600; }
+.dd-row { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.dd-row:last-of-type { border-bottom: 0; }
+.dd-p { width: 64px; color: var(--lav); font-weight: 600; flex: none; }
+.dd-row.ok .ic { color: var(--teal); width: 18px; height: 18px; }
+.dd-row.post { color: var(--red); }
+.dd-row.post .ic { width: 18px; height: 18px; }
