@@ -50,15 +50,19 @@ function load() {
   return fresh();
 }
 const listeners = new Set();
-export function save() {
+// opts.remote: the state came from the cloud (keep its timestamp, don't push it back)
+export function save(opts = {}) {
+  if (!opts.remote) S.updatedAt = Date.now();
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage full / blocked */ }
-  listeners.forEach((f) => f());
+  listeners.forEach((f) => f(opts));
 }
 export const onChange = (f) => listeners.add(f);
-export function replaceState(obj) {
+export function replaceState(obj, opts = {}) {
   S = { ...fresh(), ...obj, settings: { ...DEFAULTS, ...(obj.settings || {}) } };
-  save();
+  save(opts);
 }
+// true when this device holds no real progress yet (safe to replace with the account's data)
+export const isBlank = () => !Object.keys(S.known).length && !S.newItems.length && !Object.keys(S.done).length && !S.plan && !S.mistakes.length;
 export function resetAll() { S = fresh(); save(); }
 
 /* ---------- dates ---------- */

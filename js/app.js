@@ -1,6 +1,7 @@
 import { firstGidOfPage, quarterOfGid, META, EDITION, EDITIONS, setEdition, loadOldFont, OLD_FAMILY, plainFeatures, featureCss, loadMeta, surahName, ayahCount, gid, fromGid, pageOf, ar, arNum, PERIOD_NAMES, partLabel, rangesToSurahParts, loadPage, loadFont, fontFamily, glyph, audioUrl, surahStartPage } from './quran.js';
 import { S, save, today, addDays, diffDays, keyOf, parseKey, tick, dayPeriods, dayStatus, segWeight, segParts, cycleFor, cycleEnd, cycleProjection, cycleCounts, cycleLateSlots, currentCycle, toggleDone, mistakesIn, toggleMistake, hasMistake, isKnownGid, activeNewItems, registerNew, knownStats, knownRangesGid, restartCycle, replaceState, resetAll, onChange } from './store.js';
 import { icon, esc, openSheet, closeSheet, sheetOpen, toast, stepper, toggle, confirmSheet } from './ui.js';
+import { sync, onSync, initSync, signIn, signUp, signOutSync, resetPassword, resolveConflict, syncNow } from './sync.js';
 import { buildPage, fitPage, decorate, applyHidden, pagesForRanges } from './mushaf.js';
 
 const app = document.getElementById('app');
@@ -187,6 +188,7 @@ V.home = () => {
         <a class="cbtn" href="#/history" aria-label="السجل">${icon('cal')}</a>
       </div>
     </header>
+    ${sync.conflict ? `<a class="note warn-note" href="#/sync">${icon('alertC')} حسابك فيه بيانات أخرى، اختر أيهما تريد الإبقاء عليه</a>` : ''}
     <h1 class="hero">مراجعات ${d === t ? 'اليوم' : 'يوم'}</h1>
     <div class="dateline">
       <button class="cbtn sm" data-act="day" data-d="-1" aria-label="اليوم السابق">${icon('chevR')}</button>
@@ -909,6 +911,9 @@ V.settings = () => {
       ${row('hifzset', 'brain', 'إعدادات الحفظ', `الجديد ${dayWord(S.settings.newDays)} · التسميع والاستماع`)}
     </div>
     <div class="card list">
+      ${row('sync', 'up', 'المزامنة بين الأجهزة', syncSubtitle())}
+    </div>
+    <div class="card list">
       ${row('mistakes', 'alertC', 'أخطائي', ar(S.mistakes.length))}
       ${row('history', 'chart', 'السجل والإحصائيات')}
     </div>
@@ -917,7 +922,7 @@ V.settings = () => {
       <label class="srow"><span class="ricon">${icon('up')}</span><span class="grow"><b>استيراد نسخة احتياطية</b></span><input type="file" accept="application/json,.json" hidden data-act-change="import"></label>
       <button class="srow danger" data-act="reset-all"><span class="ricon">${icon('trash')}</span><span class="grow"><b>مسح كل البيانات</b></span></button>
     </div>
-    <p class="muted small center">البيانات محفوظة على جهازك فقط. طبعة ١٤٤١هـ: خط مجمع الملك فهد. طبعة ١٤٠٥هـ: أسطر quran-madina-html وخط DigitalKhatt. التلاوة من everyayah.com.</p>
+    <p class="muted small center">${sync.user ? 'بياناتك محفوظة على جهازك ومزامَنة مع حسابك.' : 'البيانات محفوظة على جهازك فقط.'} طبعة ١٤٤١هـ: خط مجمع الملك فهد. طبعة ١٤٠٥هـ: أسطر quran-madina-html وخط DigitalKhatt. التلاوة من everyayah.com.</p>
   </div>${tabbar('settings')}`;
 };
 A.export = () => {
@@ -1135,6 +1140,61 @@ V.hifzset = () => {
   </div>`;
 };
 
+/* ================= sync ================= */
+const timeFmt = new Intl.DateTimeFormat('ar-EG-u-nu-arab', { hour: 'numeric', minute: '2-digit' });
+function syncSubtitle() {
+  if (!sync.enabled) return 'غير مفعّلة';
+  if (!sync.user) return 'سجّل الدخول لمزامنة خطتك';
+  return { ok: 'متزامن', pending: 'بانتظار المزامنة…', syncing: 'جارٍ المزامنة…', error: 'خطأ في المزامنة', conflict: 'يلزم اختيارك', off: '' }[sync.status] + ' · ' + sync.user.email;
+}
+V.sync = () => {
+  let body;
+  if (!sync.enabled) {
+    body = `<div class="card"><p>المزامنة غير مفعّلة بعد في هذه النسخة من التطبيق.</p><p class="muted small">يلزم إضافة إعدادات مشروع Firebase إلى الملف <code>js/firebase-config.js</code>.</p></div>`;
+  } else if (!sync.ready) {
+    body = `<div class="card"><p class="${sync.error ? 'red-t' : 'muted'}">${sync.error || 'جارٍ تحميل خدمة المزامنة…'}</p>${sync.error ? '<button class="btn ghost wide" data-act="reload-app">إعادة المحاولة</button>' : ''}</div>`;
+  } else if (sync.user) {
+    const st = { ok: ['teal', 'متزامن'], pending: ['gold', 'بانتظار المزامنة'], syncing: ['gold', 'جارٍ المزامنة'], error: ['red', 'خطأ'], conflict: ['red', 'يلزم اختيارك'], off: ['', ''] }[sync.status] || ['', ''];
+    body = `<div class="card form">
+        <div class="frow"><span><b>${esc(sync.user.email)}</b><small class="muted">${sync.last ? `آخر مزامنة ${timeFmt.format(new Date(sync.last))}` : ''}</small></span><span class="pill ${st[0]}">${st[1]}</span></div>
+        ${sync.error ? `<p class="red-t small">${esc(sync.error)}</p>` : ''}
+      </div>
+      ${sync.conflict ? `<div class="card conflict"><b>يوجد في حسابك بيانات أخرى</b>
+        <p class="muted small">هذا الجهاز فيه خطة، وحسابك فيه خطة آخر تعديل لها ${new Intl.DateTimeFormat('ar-EG-u-nu-arab', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(sync.conflict.remoteAt || 0))}. أيهما تريد الإبقاء عليه؟ الأخرى ستُستبدل.</p>
+        <button class="btn primary wide" data-act="sync-choose" data-c="remote">استخدام بيانات الحساب</button>
+        <button class="btn ghost wide" data-act="sync-choose" data-c="local">رفع بيانات هذا الجهاز إلى الحساب</button></div>` : ''}
+      <div class="card list">
+        <button class="srow" data-act="sync-now"><span class="ricon">${icon('up')}</span><span class="grow"><b>مزامنة الآن</b></span></button>
+        <button class="srow danger" data-act="sync-out"><span class="ricon">${icon('x')}</span><span class="grow"><b>تسجيل الخروج</b><small class="muted">تبقى بياناتك على هذا الجهاز</small></span></button>
+      </div>
+      <p class="muted small">أي تعديل تعمله على جهاز يظهر تلقائيًا على أجهزتك الأخرى المسجّل فيها بنفس الحساب، وعند انقطاع الإنترنت تتم المزامنة عند عودته.</p>`;
+  } else {
+    body = `<p class="muted">سجّل الدخول بنفس الحساب على كل أجهزتك لتظهر عليها نفس الخطة والسجل والأخطاء.</p>
+      <div class="card form">
+        <label class="frow col"><span>البريد الإلكتروني</span><input type="email" id="sy-email" autocomplete="email" dir="ltr" inputmode="email"></label>
+        <label class="frow col"><span>كلمة المرور</span><input type="password" id="sy-pw" autocomplete="current-password" dir="ltr"></label>
+      </div>
+      <button class="btn primary wide" data-act="sync-in">تسجيل الدخول</button>
+      <button class="btn ghost wide" data-act="sync-up">إنشاء حساب جديد</button>
+      <button class="btn ghost wide sm-btn" data-act="sync-reset">نسيت كلمة المرور</button>
+      <p class="muted small">عند أول تسجيل دخول: إذا كان الحساب جديدًا تُرفع بيانات هذا الجهاز إليه، وإذا كان فيه بيانات وهذا الجهاز فارغ تُنزَّل إليه.</p>`;
+  }
+  return `<div class="page-pad">${topbar('المزامنة')}${body}</div>`;
+};
+const syncCreds = () => [document.getElementById('sy-email')?.value.trim(), document.getElementById('sy-pw')?.value || ''];
+A['sync-in'] = async () => { const [e, p] = syncCreds(); const err = await signIn(e, p); if (err) toast(err); else toast('تم تسجيل الدخول'); };
+A['sync-up'] = async () => { const [e, p] = syncCreds(); const err = await signUp(e, p); if (err) toast(err); else toast('أُنشئ الحساب'); };
+A['sync-reset'] = async () => { const [e] = syncCreds(); if (!e) return toast('اكتب بريدك الإلكتروني أولًا'); const err = await resetPassword(e); toast(err || 'أُرسل رابط تعيين كلمة المرور إلى بريدك'); };
+A['sync-out'] = () => confirmSheet('تسجيل الخروج من المزامنة؟ تبقى بياناتك على هذا الجهاز.', 'تسجيل الخروج', async () => { closeSheet(true); await signOutSync(); rerender(); });
+A['sync-now'] = () => { syncNow(); };
+A['sync-choose'] = (el) => { resolveConflict(el.dataset.c); rerender(); };
+A['reload-app'] = () => location.reload();
+onSync(() => {
+  if (!current) return;
+  const typing = document.activeElement && /INPUT|SELECT/.test(document.activeElement.tagName);
+  if (['sync', 'settings'].includes(current.path) && !typing) rerender();
+});
+
 /* ================= generic actions ================= */
 A.back = () => { closeSheet(true); if (navDepth > 0) { navDepth -= 2; history.back(); } else go('home'); };
 A['close-sheet'] = () => closeSheet();
@@ -1211,7 +1271,10 @@ let lastDay = null;
 setInterval(() => { const t = today(); if (lastDay && t !== lastDay && current?.path === 'home') render(); lastDay = t; }, 60000);
 onChange(() => {});
 
-loadMeta().then(() => setEdition(S.settings.edition)).then(() => { lastDay = today(); render(); }).catch(() => {
+loadMeta().then(() => setEdition(S.settings.edition)).then(() => {
+  lastDay = today(); render();
+  initSync(() => { setEdition(S.settings.edition).then(() => render()); });
+}).catch(() => {
   app.innerHTML = '<div class="loading err">تعذّر تحميل البيانات.</div>';
 });
 
