@@ -75,8 +75,11 @@ function render() {
   const view = V[path] || V.home;
   current = { path, q };
   if (readerCleanup) { readerCleanup(); readerCleanup = null; }
+  app.classList.remove('enter');
   app.innerHTML = view(q);
   app.dataset.view = path;
+  void app.offsetWidth;
+  app.classList.add('enter');
   window.scrollTo(0, 0);
   view.after && view.after(q);
 }
@@ -84,6 +87,7 @@ const go = (h) => { if (location.hash === '#/' + h) render(); else location.hash
 const rerender = () => {
   const y = window.scrollY;
   const view = V[current.path] || V.home;
+  app.classList.remove('enter');
   app.innerHTML = view(current.q);
   view.after && view.after(current.q);
   window.scrollTo(0, y);
@@ -245,7 +249,7 @@ A['seg-done'] = (el) => {
   if (msg) { toast(msg); return; }
   closeSheet(true);
   if (current.path === 'home') rerender(); else go('home');
-  if (S.done[k]) toast('تقبّل الله ✓');
+  if (S.done[k]) { toast('تقبّل الله ✓'); try { navigator.vibrate && navigator.vibrate(15); } catch (e) { /* unsupported */ } }
 };
 A['new-done'] = (el) => {
   const keys = el.dataset.k.split(',');
@@ -348,7 +352,8 @@ function readerShell(opts) {
   }
   return `<div class="reader ${opts.mode}">
     ${isBrowse ? '' : `<button class="cbtn close" data-act="back" aria-label="إغلاق">${icon('x')}</button>`}
-    <div class="pages" id="pages"><div class="loading">جارٍ تحميل المصحف…</div></div>
+    ${!isBrowse && S.settings.pageFlip ? '<div class="pgind" id="pgind"></div>' : ''}
+    <div class="pages ${!isBrowse && S.settings.pageFlip ? 'paged' : ''}" id="pages"><div class="loading">جارٍ تحميل المصحف…</div></div>
     ${bar}
   </div>${isBrowse ? tabbar('mushaf') : ''}`;
 }
@@ -376,6 +381,15 @@ async function readerAfter() {
   R.els = els;
   if (R.mode === 'browse') { S.lastPage = R.page; save(); }
   layoutReader();
+  // horizontal page flipping: keep the page indicator in step with the visible page
+  const paged = host.classList.contains('paged');
+  const ind = document.getElementById('pgind');
+  const updInd = () => {
+    if (!ind) return;
+    const i = Math.min(els.length - 1, Math.round(Math.abs(host.scrollLeft) / (host.clientWidth || 1)));
+    ind.innerHTML = `صفحة ${ar(els[i].dataset.p)}${els.length > 1 ? ` <span class="muted">(${ar(i + 1)} من ${ar(els.length)})</span>` : ''}`;
+  };
+  if (paged) { host.addEventListener('scroll', updInd, { passive: true }); updInd(); }
   const onResize = () => layoutReader();
   window.addEventListener('resize', onResize);
   // swipe for browse mode
@@ -391,7 +405,8 @@ async function readerAfter() {
   host.addEventListener('touchend', te);
   const onKey = (e) => {
     if (R.mode === 'browse' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) A.pg({ dataset: { d: e.key === 'ArrowLeft' ? 1 : -1 } });
-    if (R.mode === 'test' && (e.key === ' ' || e.key === 'ArrowLeft')) { e.preventDefault(); A['t-next'](); }
+    if (R.mode === 'test' && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); A['t-next'](); }
+    else if (paged && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); flipPage(e.key === 'ArrowLeft' ? 1 : -1); }
   };
   window.addEventListener('keydown', onKey);
   readerCleanup = () => { window.removeEventListener('resize', onResize); window.removeEventListener('keydown', onKey); stopAudio(); };
@@ -436,9 +451,20 @@ function refreshReader() {
   const b = document.querySelector('.reader .badge');
   if (b) { b.hidden = !R.sessionMistakes; b.textContent = ar(R.sessionMistakes); }
 }
+function flipPage(d) {
+  const host = document.getElementById('pages');
+  if (!host) return;
+  host.scrollBy({ left: -d * host.clientWidth, behavior: 'smooth' }); // RTL: next page is to the left
+}
 function scrollToAyah(g) {
   const s = document.querySelector(`.reader .w[data-g="${g}"]`);
   if (!s) return;
+  const host = document.getElementById('pages');
+  if (host && host.classList.contains('paged')) {
+    const pg = s.closest('.mpage');
+    const hr = host.getBoundingClientRect(), pr = pg.getBoundingClientRect();
+    if (Math.abs(pr.left - hr.left) > 4) host.scrollBy({ left: pr.left - hr.left, behavior: 'smooth' });
+  }
   const r = s.getBoundingClientRect();
   if (r.top < 70 || r.bottom > window.innerHeight - 120) window.scrollTo({ top: window.scrollY + r.top - window.innerHeight * 0.35, behavior: 'smooth' });
 }
@@ -1096,6 +1122,7 @@ V.display = () => {
       <div class="frow"><span><b>وضع التلاوة</b><small class="muted">إظهار أدوات التسجيل والمراجعة الذاتية في المصحف عند الضغط على الآية</small></span>${toggle('recitationMode', s.recitationMode)}</div>
       <div class="frow"><span><b>تمييز المراجعة</b><small class="muted">تمييز الآيات عند الفتح من فترة المراجعة</small></span>${toggle('highlightReview', s.highlightReview)}</div>
       <div class="frow"><span><b>الأخطاء</b><small class="muted">إضافة وعرض أخطائك محاطة باللون الأحمر</small></span>${toggle('showMistakes', s.showMistakes)}</div>
+      <div class="frow"><span><b>قلب الصفحات</b><small class="muted">في المراجعة والتسميع تُعرض صفحة واحدة وتقلبها بالسحب يمينًا ويسارًا. أوقفه للتمرير العمودي.</small></span>${toggle('pageFlip', s.pageFlip)}</div>
     </div>
   </div>`;
 };
@@ -1171,8 +1198,10 @@ V.sync = () => {
   } else {
     body = `<p class="muted">سجّل الدخول بنفس الحساب على كل أجهزتك لتظهر عليها نفس الخطة والسجل والأخطاء.</p>
       <div class="card form">
-        <label class="frow col"><span>البريد الإلكتروني</span><input type="email" id="sy-email" autocomplete="email" dir="ltr" inputmode="email"></label>
-        <label class="frow col"><span>كلمة المرور</span><input type="password" id="sy-pw" autocomplete="current-password" dir="ltr"></label>
+        <label class="frow col"><span>البريد الإلكتروني</span><input class="inp" type="email" id="sy-email" autocomplete="email" autocapitalize="off" spellcheck="false" dir="ltr" inputmode="email" placeholder="name@example.com"></label>
+        <div class="frow col"><label for="sy-pw">كلمة المرور</label>
+          <div class="pw-wrap"><input class="inp" type="password" id="sy-pw" autocomplete="current-password" dir="ltr" placeholder="٦ أحرف على الأقل" enterkeyhint="go">
+          <button type="button" class="pw-eye" data-act="pw-toggle" aria-label="إظهار كلمة المرور">${icon('eye')}</button></div></div>
       </div>
       <button class="btn primary wide" data-act="sync-in">تسجيل الدخول</button>
       <button class="btn ghost wide" data-act="sync-up">إنشاء حساب جديد</button>
@@ -1182,8 +1211,26 @@ V.sync = () => {
   return `<div class="page-pad">${topbar('المزامنة')}${body}</div>`;
 };
 const syncCreds = () => [document.getElementById('sy-email')?.value.trim(), document.getElementById('sy-pw')?.value || ''];
-A['sync-in'] = async () => { const [e, p] = syncCreds(); const err = await signIn(e, p); if (err) toast(err); else toast('تم تسجيل الدخول'); };
-A['sync-up'] = async () => { const [e, p] = syncCreds(); const err = await signUp(e, p); if (err) toast(err); else toast('أُنشئ الحساب'); };
+async function busy(el, fn) {
+  const btns = document.querySelectorAll('[data-act^="sync-"]');
+  const label = el.innerHTML;
+  btns.forEach((b) => { b.disabled = true; });
+  el.innerHTML = '<span class="spin"></span> جارٍ…';
+  try { return await fn(); } finally { if (el.isConnected) { el.innerHTML = label; btns.forEach((b) => { b.disabled = false; }); } }
+}
+A['sync-in'] = (el) => busy(el, async () => { const [e, p] = syncCreds(); if (!e || !p) return toast('اكتب البريد وكلمة المرور'); const err = await signIn(e, p); toast(err || 'تم تسجيل الدخول'); });
+A['sync-up'] = (el) => busy(el, async () => { const [e, p] = syncCreds(); if (!e || !p) return toast('اكتب البريد وكلمة المرور'); const err = await signUp(e, p); toast(err || 'أُنشئ الحساب'); });
+A['pw-toggle'] = (el) => {
+  const inp = document.getElementById('sy-pw');
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  el.classList.toggle('on', show);
+  el.setAttribute('aria-label', show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور');
+};
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.id === 'sy-pw') { e.preventDefault(); document.querySelector('[data-act="sync-in"]')?.click(); }
+  if (e.key === 'Enter' && e.target.id === 'sy-email') { e.preventDefault(); document.getElementById('sy-pw')?.focus(); }
+});
 A['sync-reset'] = async () => { const [e] = syncCreds(); if (!e) return toast('اكتب بريدك الإلكتروني أولًا'); const err = await resetPassword(e); toast(err || 'أُرسل رابط تعيين كلمة المرور إلى بريدك'); };
 A['sync-out'] = () => confirmSheet('تسجيل الخروج من المزامنة؟ تبقى بياناتك على هذا الجهاز.', 'تسجيل الخروج', async () => { closeSheet(true); await signOutSync(); rerender(); });
 A['sync-now'] = () => { syncNow(); };

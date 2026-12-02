@@ -49,6 +49,25 @@ export function openSheet(html, { title = '', cls = '' } = {}) {
     </div>`;
   document.body.appendChild(sheetEl);
   requestAnimationFrame(() => sheetEl && sheetEl.classList.add('open'));
+  // drag the handle / header down to close
+  const sh = sheetEl.querySelector('.sheet');
+  let y0 = null, dy = 0;
+  sh.addEventListener('touchstart', (e) => {
+    if (!e.target.closest('.grab, .sheet-head') && sh.scrollTop > 0) return;
+    if (!e.target.closest('.grab, .sheet-head, .sheet-body')) return;
+    y0 = e.touches[0].clientY; dy = 0;
+  }, { passive: true });
+  sh.addEventListener('touchmove', (e) => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy > 0 && sh.scrollTop <= 0) { sh.style.transition = 'none'; sh.style.transform = `translate(-50%, ${dy}px)`; } else dy = 0;
+  }, { passive: true });
+  sh.addEventListener('touchend', () => {
+    if (y0 === null) return;
+    sh.style.transition = ''; sh.style.transform = '';
+    if (dy > 90) closeSheet();
+    y0 = null;
+  });
   return sheetEl;
 }
 export function closeSheet(now) {

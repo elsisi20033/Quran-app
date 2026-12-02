@@ -18,6 +18,7 @@ export const DEFAULTS = {
   rangeRepeat: 3,
   hijriFirst: true,
   edition: '1441',
+  pageFlip: true, // review pages flip sideways one at a time (false = vertical scroll)
 };
 
 function fresh() {

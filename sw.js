@@ -1,5 +1,5 @@
 // Offline support: app shell + page data (stale-while-revalidate), fonts & audio cache-first.
-const VERSION = 'v11';
+const VERSION = 'v12';
 const SHELL = `shell-${VERSION}`;
 const DATA = 'data-v1';
 const FONTS = 'fonts-v1';
