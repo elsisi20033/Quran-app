@@ -450,3 +450,26 @@ button:active:not(:disabled), a.card:active, a.btn:active, .srow:active { transf
 .done-sheet[class*="pc"] .okc { background: var(--lav-mid); color: var(--lav); }
 .dots i.c { background: var(--lav); }
 .reader .w, .mlines { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* guided memorization (جلسة الحفظ) */
+.reader.learn { padding-bottom: calc(300px + var(--safe-b)); }
+.lpanel { position: fixed; bottom: calc(12px + var(--safe-b)); left: 50%; transform: translateX(-50%); width: min(540px, calc(100% - 16px)); z-index: 15; background: rgba(28,28,30,.96); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid #2c2c2e; border-radius: 26px; padding: 12px 14px 14px; box-shadow: 0 -6px 24px rgba(0,0,0,.45); }
+.lhead { display: flex; align-items: center; gap: 8px; }
+.lchips { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
+.lchip { padding: 2px 10px; border-radius: 14px; background: var(--card2); color: #8e8e93; font-size: 13px; }
+.lchip.on { background: var(--teal-bg); color: var(--teal); font-weight: 700; }
+.ltitle { display: block; font-size: 19px; margin: 8px 0 2px; }
+.ltip { margin: 4px 0 10px; color: #aeaeb2; font-size: 15px; line-height: 1.6; }
+.ldots { display: flex; gap: 5px; margin: 6px 0 2px; }
+.ldots i { width: 22px; height: 6px; border-radius: 3px; background: #3a3a3c; }
+.ldots i.on { background: var(--teal); }
+.lbtns { display: flex; gap: 8px; align-items: center; }
+.lbtns .btn { min-height: 54px; }
+.lbtns .grow { flex: 1; }
+.lbtns .fab { width: 54px; height: 54px; }
+.ricon.lav { background: #2b2840; color: var(--lav); }
+.row-card .circ { width: 42px; height: 42px; }
+button.row-card { text-align: start; }
+.learn-card { border: 1px solid #3d3960; }
+.lsteps { padding-inline-start: 20px; margin: 6px 0; line-height: 1.8; }
+.lsteps b { color: var(--teal); }
