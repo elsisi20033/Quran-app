@@ -162,6 +162,7 @@ V.home = () => {
     memRow = `<div class="card row-card">
       <span class="ricon teal">${icon('book')}</span>
       <a class="grow" href="#/register"><b>${pl.paused ? 'الخطة متوقفة مؤقتًا' : `ابتداءً من ${surahName(pl.s)} ${ar(pl.next)}`}</b><small class="muted">${pl.paused ? 'استأنفها من صفحة الخطة' : goal}</small></a>
+      ${pg && !pl.paused && !S.learn ? `<button class="circ" data-act="learn-start" data-g1="${pg[0]}" data-g2="${pg[1]}" aria-label="جلسة حفظ">${icon('brain')}</button>` : ''}
       <a class="check ${memToday ? 'on' : ''}" href="#/register" aria-label="تسجيل">${memToday ? icon('check') : ''}</a>
     </div>`;
   } else {
@@ -203,6 +204,7 @@ V.home = () => {
     <div class="sec-h"><h2>للمراجعة</h2><span class="muted">${ar(doneN)} من ${ar(real.length || 0)} مكتملة</span></div>
     ${reviewHtml}
     <div class="sec-h"><h2>الحفظ</h2><a class="muted link" href="#/hifz">${ar(memToday ? 1 : 0)}/${ar(1)} اليوم ${icon('chevL')}</a></div>
+    ${learnResumeCard()}
     ${memRow}
     ${prog}
   </div>${tabbar('home')}`;
@@ -340,6 +342,8 @@ function readerShell(opts) {
       <button class="counter" data-act="t-jump"></button>
       <button class="fab" data-act="t-menu" aria-label="المزيد">${icon('dots')}<em class="badge" hidden></em></button>
     </div>`;
+  } else if (opts.mode === 'learn') {
+    bar = '<div class="lpanel" id="lpanel"></div>';
   } else if (opts.mode === 'read') {
     bar = `<div class="rbar"><button class="btn lav grow" data-act="seg-done" data-key="${opts.key}">${S.done[opts.key] ? 'مكتملة ✓ (إلغاء)' : `${icon('check')} تحديد كمكتمل`}</button>
       <button class="fab" data-act="play-range" aria-label="استماع">${icon('speaker')}</button></div>`;
@@ -406,12 +410,14 @@ async function readerAfter() {
   const onKey = (e) => {
     if (R.mode === 'browse' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) A.pg({ dataset: { d: e.key === 'ArrowLeft' ? 1 : -1 } });
     if (R.mode === 'test' && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); A['t-next'](); }
+    else if (R.mode === 'learn' && e.key === 'Enter' && !sheetOpen()) { e.preventDefault(); A['learn-ok'](); }
     else if (paged && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); flipPage(e.key === 'ArrowLeft' ? 1 : -1); }
   };
   window.addEventListener('keydown', onKey);
   readerCleanup = () => { window.removeEventListener('resize', onResize); window.removeEventListener('keydown', onKey); stopAudio(); };
   if (R.focus) scrollToAyah(R.focus);
   else if (R.mode === 'test') scrollToAyah(R.list[0]);
+  else if (R.mode === 'learn') scrollToAyah(R.list[S.learn.i]);
   else if (R.seg) scrollToAyah(R.list[0]);
 }
 
@@ -424,6 +430,7 @@ function refreshReader() {
   if (!R || !R.els) return;
   const st = S.settings;
   for (const el of R.els) {
+    if (R.mode === 'learn') applyHidden(el, learnHidden);
     if (R.mode === 'test') {
       applyHidden(el, (g, k) => {
         const i = R.order.get(g);
@@ -439,6 +446,7 @@ function refreshReader() {
       if (st.showMistakes && hasMistake(g)) cls.push('mis');
       if (R.mode === 'read' && st.highlightReview && R.order.has(g)) cls.push('rev');
       if (R.mode === 'test' && R.order.get(g) === R.revealed - 1) cls.push('cur');
+      if (R.mode === 'learn' && S.learn && R.order.get(g) === S.learn.i && !['link', 'whole'].includes(S.learn.ph)) cls.push('cur');
       if (R.focus === g) cls.push('focus');
       return cls.join(' ');
     });
@@ -448,6 +456,7 @@ function refreshReader() {
     if (R.mode === 'test') c.textContent = `${ar(R.revealed)} / ${ar(R.list.length)}`;
     else if (R.mode === 'browse') c.textContent = `صفحة ${ar(R.page)}`;
   }
+  if (R.mode === 'learn') learnPanel();
   const b = document.querySelector('.reader .badge');
   if (b) { b.hidden = !R.sessionMistakes; b.textContent = ar(R.sessionMistakes); }
 }
@@ -554,13 +563,13 @@ A['play-range'] = () => { closeSheet(); if (R && R.list.length) playAyahs(R.list
 
 /* ================= audio ================= */
 let audio = null, audioQueue = [];
-function playAyahs(list, ayahRepeat = 1, rangeRepeat = 1) {
+function playAyahs(list, ayahRepeat = 1, rangeRepeat = 1, onEnd = null) {
   stopAudio();
   audioQueue = [];
   for (let r = 0; r < rangeRepeat; r++) for (const g of list) for (let i = 0; i < ayahRepeat; i++) audioQueue.push(g);
   audio = new Audio();
   const next = () => {
-    if (!audioQueue.length) { stopAudio(); return; }
+    if (!audioQueue.length) { stopAudio(); if (onEnd) onEnd(); return; }
     const g = audioQueue.shift();
     audio.src = audioUrl(S.settings.reciter, g);
     audio.play().catch(() => { toast('تعذّر تشغيل الصوت'); stopAudio(); });
@@ -615,6 +624,7 @@ V.hifz = () => {
   return `<div class="page-pad">
     <header class="topbar"><span></span><h2>الحفظ</h2><div class="tb-right"><button class="cbtn" data-act="how" aria-label="كيف يعمل">${icon('info')}</button></div></header>
     ${planCard}
+    ${learnResumeCard() || (pl && !pl.paused && planGoal(pl) ? `<button class="btn lav wide big" data-act="learn-start" data-g1="${planGoal(pl)[0]}" data-g2="${planGoal(pl)[1]}">${icon('brain')} احفظ ورد اليوم · ${gRangeLabel(...planGoal(pl))}</button>` : '')}
     <a class="btn primary wide big" href="#/register">${icon('plus')} تسجيل حفظ جديد</a>
     <div class="card week">${week.map((k) => `<div><i style="height:${((S.memLog[k] || 0) / maxv) * 100}%"></i><small>${ar(S.memLog[k] || 0)}</small><span>${new Intl.DateTimeFormat('ar-EG', { weekday: 'narrow' }).format(parseKey(k))}</span></div>`).join('')}</div>
     <div class="sec-h"><h2>الجديد</h2><span class="muted">${ar(S.newItems.length)}</span></div>
@@ -630,6 +640,16 @@ A.how = () => openSheet(`<p class="muted">كل مقطع تحفظه يمرّ بث
   <div class="stage teal"><b>١ · المقطع الجديد</b><p>كل يوم يقترح عليك التطبيق ما يلي حسب خطتك، وتسجّل ما حفظته فعلًا: كلّه أو بعضه أو أكثر.</p></div><div class="arrow">↓</div>
   <div class="stage gold"><b>٢ · الجديد</b><p>يعود المقطع كل يوم حتى يُراجَع ${dayWord(S.settings.newDays)}.</p></div><div class="arrow">↓</div>
   <div class="stage gray"><b>٣ · القديم</b><p>تنضم الآيات إلى محفوظك وإلى برنامج مراجعتك من الدورة القادمة، وتوزَّع على أيام الدورة وفتراتها الخمس.</p></div>
+  <h3 class="sub">جلسة الحفظ الموجّهة</h3>
+  <p class="muted">أنجح طرق الحفظ تقوم على: الاستماع الصحيح أولًا، ثم التكرار نظرًا، ثم التسميع غيبًا، وربط كل آية بما قبلها، ثم تسميع المقطع كاملًا. وتتولّى الجلسة ذلك خطوة خطوة:</p>
+  <ol class="muted lsteps">
+    <li><b>استماع</b> للآية ${timesWord(S.settings.learnListen)} من قارئ متقن.</li>
+    <li><b>نظرًا</b>: قراءتها من المصحف ${timesWord(S.settings.learnLook)}.</li>
+    <li><b>غيبًا</b>: تُخفى الآية فتسمّعها ${timesWord(S.settings.learnRecite)} دون خطأ (الخطأ يُعيد العدّ).</li>
+    <li><b>ربط</b>: تسميع من أول المقطع حتى الآية الحالية.</li>
+    <li><b>المقطع كاملًا</b> غيبًا ${timesWord(S.settings.learnWhole)} متتالية، ثم يُسجَّل في «الجديد».</li>
+  </ol>
+  <p class="muted small">نصيحة: احفظ في وقت صفاء كبعد الفجر، والتزم مصحفًا واحدًا، وسمّع ورد الأمس قبل الحفظ الجديد، واقرأ الجديد في صلاتك.</p>
   <h3 class="sub">يوم في التبويب</h3><p class="muted">تعرض الرئيسية «الحفظ» ثم «للمراجعة» بهذا الترتيب: الفترة الحالية، ثم الجديد، ثم بقية فترات اليوم.</p>`, { title: 'كيف يعمل الحفظ' });
 
 /* quarters (أرباع الحزب) */
@@ -741,6 +761,7 @@ V.register = () => {
     <h3 class="sub">متى</h3>
     <div class="card form"><div class="frow"><span>${when}</span>${stepper('reg-off', when, { max: f.off >= 0, min: f.off <= -30 })}</div></div>
     <p class="muted small">${ayahWord(count)}. ستُراجَع كل يوم حتى ${dayWord(S.settings.newDays)} مراجعة.</p>
+    <button class="card row-card" data-act="learn-start" data-g1="${openG}" data-g2="${openG + count - 1}"><span class="ricon teal">${icon('brain')}</span><span class="grow"><b>احفظه الآن بطريقة موجّهة</b><small class="muted">استماع ← نظرًا ← غيبًا ← ربط، ثم يُسجَّل تلقائيًا</small></span>${icon('chevL')}</button>
     <a class="card row-card" href="#/mushaf?p=${pageOf(openG)}"><span class="grow">فتح الموضع في المصحف</span>${icon('chevL')}</a>
     <div class="floating"><button class="btn primary big" data-act="reg-save">حفظ · ${label}</button></div>
   </div>`;
@@ -765,6 +786,168 @@ A['reg-save'] = () => {
   } else registerNew(f.s, f.a, f.b, date);
   if (S.plan && dir === -1 && S.plan.s === lastS + 1 && S.plan.next === 1) S.plan.s = Math.max(1, lastS - 1), save();
   regForm = null;
+  toast('بارك الله لك ✓');
+  go('hifz');
+};
+
+/* ================= guided memorization (جلسة الحفظ) ================= */
+// Each ayah: listen → read looking (نظرًا) → recite from memory (غيبًا) → link it to the ayahs before it;
+// then the whole portion from memory. Progress is kept in S.learn so a session can be resumed.
+const LEARN_STEPS = [['listen', 'استماع'], ['look', 'نظرًا'], ['recite', 'غيبًا'], ['link', 'ربط']];
+const timesWord = (n) => (n === 1 ? 'مرة واحدة' : n === 2 ? 'مرتين' : `${ar(n)} مرات`);
+function learnResumeCard() {
+  const L = S.learn;
+  if (!L) return '';
+  const stepName = L.ph === 'whole' ? 'تسميع المقطع كاملًا' : `الآية ${ar(L.i + 1)} من ${ar(L.g2 - L.g1 + 1)}`;
+  return `<a class="card row-card learn-card" href="#/learn"><span class="ricon lav">${icon('brain')}</span><span class="grow"><b>متابعة جلسة الحفظ</b><small class="muted">${gRangeLabel(L.g1, L.g2)} · ${stepName}</small></span>${icon('chevL')}</a>`;
+}
+function learnTarget(ph) {
+  const st = S.settings;
+  return { listen: 1, look: st.learnLook, recite: st.learnRecite, link: 1, whole: st.learnWhole }[ph] || 1;
+}
+function learnHidden(g, k) {
+  const L = S.learn, i = R.order.get(g);
+  if (!L || i === undefined) return false;
+  if (i > L.i) return true; // ayahs not reached yet stay hidden
+  if (R.peek) return false;
+  if (L.ph === 'recite') return i === L.i && k > R.hint;
+  if (L.ph === 'link' || L.ph === 'whole') return true;
+  return false;
+}
+A['learn-start'] = (el) => {
+  const g1 = +el.dataset.g1, g2 = +el.dataset.g2;
+  if (!S.learn || S.learn.g1 !== g1 || S.learn.g2 !== g2) { S.learn = { g1, g2, i: 0, ph: 'listen', n: 0, date: today() }; save(); }
+  closeSheet(true);
+  go('learn');
+};
+V.learn = () => {
+  const L = S.learn;
+  if (!L) return V.hifz();
+  return readerShell({ mode: 'learn', seg: [[L.g1, L.g2]] });
+};
+V.learn.after = () => { if (S.learn) readerAfter(); else V.hifz.after && V.hifz.after(); };
+
+function learnPanel() {
+  const host = document.getElementById('lpanel');
+  const L = S.learn;
+  if (!host || !L) return;
+  const N = R.list.length, g = R.list[L.i], [s, a] = fromGid(g);
+  const st = S.settings, target = learnTarget(L.ph);
+  const chips = L.ph === 'whole'
+    ? '<span class="lchip on">المقطع كاملًا</span>'
+    : LEARN_STEPS.filter(([k]) => k !== 'link' || L.i > 0).map(([k, t]) => `<span class="lchip ${k === L.ph ? 'on' : ''}">${t}</span>`).join('');
+  const title = L.ph === 'whole' ? `${gRangeLabel(L.g1, L.g2)}` : L.ph === 'link' ? `من أول المقطع حتى ${surahName(s)} ${ar(a)}` : `${surahName(s)} · الآية ${ar(a)}`;
+  const tip = {
+    listen: `استمع إلى الآية ${timesWord(st.learnListen)} بإنصات، وتابع بعينك في المصحف.`,
+    look: 'اقرأها نظرًا بصوت مسموع وتأنٍّ وتجويد، وانتبه لأول كلمة وآخر كلمة.',
+    recite: R.peek ? 'راجع الآية جيدًا ثم أخفِها وأعد المحاولة.' : 'أُخفيت الآية. سمّعها غيبًا ثم اكشفها وتحقق. التلميح يكشف كلمة.',
+    link: R.peek ? 'راجع موضع الخطأ ثم أخفِ الآيات وأعد الربط.' : 'سمّع غيبًا من أول المقطع حتى هذه الآية، لتتصل بما قبلها.',
+    whole: R.peek ? 'راجع موضع الخطأ ثم أخفِ المقطع وأعد.' : `سمّع المقطع كله غيبًا ${timesWord(target)} متتالية دون خطأ.`,
+  }[L.ph];
+  const dots = target > 1 ? `<span class="ldots">${Array.from({ length: target }, (_, j) => `<i class="${j < L.n ? 'on' : ''}"></i>`).join('')}</span>` : '';
+  let btns;
+  if (L.ph === 'listen') {
+    btns = `<button class="btn ghost" data-act="learn-play">${icon('speaker')} استمع</button>
+      <button class="btn primary grow" data-act="learn-ok">التالي ${icon('chevL')}</button>`;
+  } else if (L.ph === 'look') {
+    btns = `<button class="fab" data-act="learn-play" aria-label="استماع">${icon('speaker')}</button>
+      <button class="btn primary grow" data-act="learn-ok">${icon('check')} قرأتها ${ar(L.n + 1)}/${ar(target)}</button>`;
+  } else if (R.peek) {
+    btns = `<button class="btn lav grow" data-act="learn-hide">${icon('eye')} أخفِها وأعد المحاولة</button>`;
+  } else {
+    btns = `<button class="btn ghost" data-act="learn-miss">${icon('x')} أخطأت</button>
+      ${L.ph === 'recite' ? `<button class="fab" data-act="learn-hint" aria-label="تلميح">${icon('bulb', 'gold')}</button>` : ''}
+      <button class="btn primary grow" data-act="learn-ok">${icon('check')} صحيحة${target > 1 ? ` ${ar(L.n + 1)}/${ar(target)}` : ''}</button>`;
+  }
+  host.innerHTML = `<div class="lhead"><span class="lchips">${chips}</span>
+      <span class="muted small">${L.ph === 'whole' ? ayahWord(N) : `${ar(L.i + 1)} / ${ar(N)}`}</span>
+      <button class="cbtn sm" data-act="learn-menu" aria-label="المزيد">${icon('dots')}</button></div>
+    <b class="ltitle">${title}</b>${dots}
+    <p class="ltip">${tip}</p>
+    <div class="lbtns">${btns}</div>`;
+}
+function learnUpdate() {
+  save();
+  refreshReader();
+  const L = S.learn;
+  if (L) scrollToAyah(R.list[L.ph === 'link' || L.ph === 'whole' ? 0 : L.i]);
+}
+function learnAdvance() {
+  const L = S.learn, N = R.list.length;
+  L.n = 0; R.hint = 0; R.peek = false;
+  const nextAyah = () => {
+    if (L.i < N - 1) { L.i++; L.ph = 'listen'; learnUpdate(); A['learn-play'](); }
+    else if (N > 1) { L.ph = 'whole'; learnUpdate(); toast('حفظت آيات المقطع، بقي تسميعه كاملًا'); }
+    else { L.ph = 'whole'; save(); learnFinish(); }
+  };
+  if (L.ph === 'listen') L.ph = 'look';
+  else if (L.ph === 'look') L.ph = 'recite';
+  else if (L.ph === 'recite') { if (L.i > 0) L.ph = 'link'; else return nextAyah(); }
+  else if (L.ph === 'link') return nextAyah();
+  else if (L.ph === 'whole') return learnFinish();
+  learnUpdate();
+}
+A['learn-ok'] = () => {
+  const L = S.learn;
+  if (!L || !R || R.mode !== 'learn' || R.peek) return;
+  stopAudio();
+  if (L.ph === 'listen') return learnAdvance();
+  if (L.ph === 'recite' && R.hint) { R.hint = 0; learnUpdate(); toast('أعدها دون تلميح لتُحتسب'); return; }
+  L.n++;
+  try { navigator.vibrate && navigator.vibrate(10); } catch (e) { /* unsupported */ }
+  if (L.n >= learnTarget(L.ph)) learnAdvance(); else learnUpdate();
+};
+A['learn-miss'] = () => { const L = S.learn; L.n = 0; R.hint = 0; R.peek = true; learnUpdate(); };
+A['learn-hide'] = () => { R.peek = false; learnUpdate(); };
+A['learn-hint'] = () => {
+  const g = R.list[S.learn.i];
+  R.hint++;
+  if (R.hint >= META.ayahWords[g - 1]) { R.hint = 0; R.peek = true; S.learn.n = 0; }
+  learnUpdate();
+};
+A['learn-play'] = () => {
+  const L = S.learn;
+  if (!L || !R || R.mode !== 'learn') return;
+  closeSheet(true);
+  if (L.ph === 'link' || L.ph === 'whole') { playAyahs(R.list.slice(0, L.i + 1), 1, 1); return; }
+  const onEnd = L.ph === 'listen' ? () => { if (S.learn === L && L.ph === 'listen' && R && R.mode === 'learn') learnAdvance(); } : null;
+  playAyahs([R.list[L.i]], L.ph === 'listen' ? S.settings.learnListen : 1, 1, onEnd);
+};
+A['learn-menu'] = () => {
+  const L = S.learn;
+  openSheet(`<button class="mrow" data-act="learn-play">${icon('speaker')} استماع</button>
+    <button class="mrow" data-act="learn-redo">${icon('undo')} إعادة هذه الآية من الاستماع</button>
+    ${L.i > 0 ? `<button class="mrow" data-act="learn-prev">${icon('chevR')} الآية السابقة</button>` : ''}
+    ${L.ph !== 'whole' && R.list.length > 1 ? `<button class="mrow" data-act="learn-whole">${icon('chevL')} الانتقال إلى تسميع المقطع كاملًا</button>` : ''}
+    <button class="mrow" data-act="learn-finish">${icon('check')} إنهاء الجلسة وتسجيل الحفظ</button>
+    <button class="mrow danger" data-act="learn-cancel">${icon('trash')} إلغاء الجلسة</button>`, { title: 'جلسة الحفظ' });
+};
+A['learn-redo'] = () => { closeSheet(true); Object.assign(S.learn, { ph: 'listen', n: 0 }); R.hint = 0; R.peek = false; learnUpdate(); };
+A['learn-prev'] = () => { closeSheet(true); Object.assign(S.learn, { i: S.learn.i - 1, ph: 'look', n: 0 }); R.hint = 0; R.peek = false; learnUpdate(); };
+A['learn-whole'] = () => { closeSheet(true); Object.assign(S.learn, { i: R.list.length - 1, ph: 'whole', n: 0 }); R.hint = 0; R.peek = false; learnUpdate(); };
+A['learn-finish'] = () => { closeSheet(true); learnFinish(); };
+A['learn-cancel'] = () => confirmSheet('إلغاء جلسة الحفظ؟ لن يُسجَّل شيء.', 'إلغاء الجلسة', () => { S.learn = null; save(); closeSheet(true); go('hifz'); });
+function learnFinish() {
+  const L = S.learn;
+  // register only the ayahs actually reached in this session
+  const last = L.ph === 'whole' ? L.g2 : L.ph === 'link' ? R.list[L.i] : R.list[L.i] - 1;
+  stopAudio();
+  setTimeout(() => openSheet(`<div class="done-sheet"><span class="okc">${icon('check')}</span><h2>${L.ph === 'whole' ? 'أتممت الحفظ، بارك الله لك' : 'إنهاء الجلسة'}</h2>
+    ${last >= L.g1 ? `<p class="muted">${gRangeLabel(L.g1, last)}</p>
+      <p class="muted small">يُسجَّل في الحفظ الجديد ويُراجَع كل يوم ${dayWord(S.settings.newDays)}، ثم ينضم إلى برنامج المراجعة.</p>
+      <button class="btn primary wide" data-act="learn-save" data-g2="${last}">${icon('check')} تسجيل الحفظ</button>`
+    : '<p class="muted">لم تُكمل حفظ أي آية بعد.</p>'}
+    <button class="btn ghost wide" data-act="close-sheet">متابعة الجلسة</button></div>`), 200);
+}
+A['learn-save'] = (el) => {
+  const L = S.learn, g2 = +el.dataset.g2;
+  for (const p of rangesToSurahParts([[L.g1, g2]])) registerNew(p.s, p.a, p.b, today());
+  const dir = S.plan?.dir || 1;
+  const lastS = fromGid(g2)[0];
+  if (S.plan && dir === -1 && S.plan.s === lastS + 1 && S.plan.next === 1) S.plan.s = Math.max(1, lastS - 1);
+  S.learn = g2 < L.g2 ? { g1: g2 + 1, g2: L.g2, i: 0, ph: 'listen', n: 0, date: today() } : null;
+  save();
+  closeSheet(true);
   toast('بارك الله لك ✓');
   go('hifz');
 };
@@ -1164,6 +1347,14 @@ V.hifzset = () => {
       <div class="frow"><span>المقطع كاملًا</span>${stepper('rangeRepeat', times(s.rangeRepeat), { min: s.rangeRepeat <= 1, max: s.rangeRepeat >= 10 })}</div>
     </div>
     <p class="muted small">عدد مرات تكرار الاستماع لكل آية وللمقطع كاملًا.</p>
+    <h3 class="sub">جلسة الحفظ الموجّهة</h3>
+    <div class="card form">
+      <div class="frow"><span>استماع كل آية</span>${stepper('learnListen', times(s.learnListen), { min: s.learnListen <= 1, max: s.learnListen >= 10 })}</div>
+      <div class="frow"><span>قراءتها نظرًا</span>${stepper('learnLook', times(s.learnLook), { min: s.learnLook <= 1, max: s.learnLook >= 20 })}</div>
+      <div class="frow"><span>تسميعها غيبًا</span>${stepper('learnRecite', times(s.learnRecite), { min: s.learnRecite <= 1, max: s.learnRecite >= 10 })}</div>
+      <div class="frow"><span>المقطع كاملًا غيبًا</span>${stepper('learnWhole', times(s.learnWhole), { min: s.learnWhole <= 1, max: s.learnWhole >= 10 })}</div>
+    </div>
+    <p class="muted small">التسميع غيبًا يُحتسب متتاليًا: أي خطأ يعيد العدّ من الصفر.</p>
   </div>`;
 };
 
@@ -1266,6 +1457,8 @@ A.step = (el) => {
     case 'newDays': s.newDays = clamp(s.newDays + d, 1, 60); save(); break;
     case 'ayahRepeat': s.ayahRepeat = clamp(s.ayahRepeat + d, 1, 10); save(); break;
     case 'rangeRepeat': s.rangeRepeat = clamp(s.rangeRepeat + d, 1, 10); save(); break;
+    case 'learnListen': case 'learnRecite': case 'learnWhole': s[id] = clamp(s[id] + d, 1, 10); save(); break;
+    case 'learnLook': s.learnLook = clamp(s.learnLook + d, 1, 20); save(); break;
   }
   rerender();
 };

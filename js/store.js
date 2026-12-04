@@ -18,6 +18,10 @@ export const DEFAULTS = {
   rangeRepeat: 3,
   hijriFirst: true,
   edition: '1441',
+  learnListen: 3, // guided memorization: listen to each ayah
+  learnLook: 5,   // read it looking at the mushaf
+  learnRecite: 3, // recite it from memory without a mistake
+  learnWhole: 3,  // recite the whole portion from memory
   pageFlip: true, // review pages flip sideways one at a time (false = vertical scroll)
 };
 
@@ -35,6 +39,7 @@ function fresh() {
     memLog: {},       // date -> number of ayahs memorized
     mistakes: [],     // {g, date}
     lastPage: 1,
+    learn: null,      // guided memorization in progress {g1, g2, i, ph, n, date}
   };
 }
 
