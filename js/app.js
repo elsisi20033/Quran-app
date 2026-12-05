@@ -1,5 +1,5 @@
 import { firstGidOfPage, quarterOfGid, META, EDITION, EDITIONS, setEdition, loadOldFont, OLD_FAMILY, plainFeatures, featureCss, loadMeta, surahName, ayahCount, gid, fromGid, pageOf, ar, arNum, PERIOD_NAMES, partLabel, rangesToSurahParts, loadPage, loadFont, fontFamily, glyph, audioUrl, surahStartPage } from './quran.js';
-import { S, save, today, addDays, diffDays, keyOf, parseKey, tick, dayPeriods, dayStatus, segWeight, segParts, cycleFor, cycleEnd, cycleProjection, cycleCounts, cycleLateSlots, currentCycle, toggleDone, mistakesIn, toggleMistake, hasMistake, isKnownGid, activeNewItems, registerNew, knownStats, knownRangesGid, restartCycle, replaceState, resetAll, onChange } from './store.js';
+import { S, save, today, addDays, diffDays, keyOf, parseKey, tick, dayPeriods, dayStatus, segWeight, segParts, cycleFor, cycleEnd, cycleProjection, cycleCounts, cycleLateSlots, currentCycle, toggleDone, mistakesIn, toggleMistake, hasMistake, MIS_STEPS, misDue, dueMistakes, reviewMistake, pageWeakness, weakPagesFor, toggleWeakDone, isKnownGid, activeNewItems, registerNew, knownStats, knownRangesGid, restartCycle, replaceState, resetAll, onChange } from './store.js';
 import { icon, esc, openSheet, closeSheet, sheetOpen, toast, stepper, toggle, confirmSheet } from './ui.js';
 import { sync, onSync, initSync, signIn, signUp, signOutSync, resetPassword, resolveConflict, syncNow } from './sync.js';
 import { buildPage, fitPage, decorate, applyHidden, pagesForRanges } from './mushaf.js';
@@ -72,6 +72,7 @@ function render() {
   if (path !== 'plan') planForm = null;
   if (path !== 'register') regForm = null;
   if (path !== 'known') knownDraft = null;
+  if (path !== 'misrev') MR = null;
   const view = V[path] || V.home;
   current = { path, q };
   if (readerCleanup) { readerCleanup(); readerCleanup = null; }
@@ -189,7 +190,7 @@ V.home = () => {
     <header class="home-top">
       <div class="brand"><img src="icons/icon.svg" alt=""><span>تعاهُد</span></div>
       <div class="pill-group">
-        <a class="cbtn ${S.mistakes.length ? 'warn' : ''}" href="#/mistakes" aria-label="أخطائي">${icon('alert')}</a>
+        <a class="cbtn ${dueMistakes().length ? 'warn' : ''}" href="#/mistakes" aria-label="أخطائي">${icon('alert')}</a>
         <a class="cbtn" href="#/history" aria-label="السجل">${icon('cal')}</a>
       </div>
     </header>
@@ -203,6 +204,7 @@ V.home = () => {
     </div>
     <div class="sec-h"><h2>للمراجعة</h2><span class="muted">${ar(doneN)} من ${ar(real.length || 0)} مكتملة</span></div>
     ${reviewHtml}
+    ${d === t ? extraCards() : ''}
     <div class="sec-h"><h2>الحفظ</h2><a class="muted link" href="#/hifz">${ar(memToday ? 1 : 0)}/${ar(1)} اليوم ${icon('chevL')}</a></div>
     ${learnResumeCard()}
     ${memRow}
@@ -320,6 +322,10 @@ V.mushaf = (q) => readerShell({ mode: 'browse', page: +(q.p || S.lastPage || 1) 
 V.mushaf.after = () => readerAfter();
 V.reader = (q) => {
   const sb = segByKey(q.key || '');
+  if (q.pg) { // a weak page to strengthen
+    const pg = Math.min(604, Math.max(1, +q.pg));
+    return readerShell({ mode: q.mode === 'test' ? 'test' : 'read', weak: pg, seg: [[firstGidOfPage(pg), pg === 604 ? META.total : firstGidOfPage(pg + 1) - 1]] });
+  }
   if (!sb) return readerShell({ mode: 'browse', page: S.lastPage || 1 });
   return readerShell({ mode: q.mode === 'test' ? 'test' : 'read', key: q.key, seg: sb.seg, title: PERIOD_NAMES[sb.p], p: sb.p });
 };
@@ -327,6 +333,9 @@ V.reader.after = () => readerAfter();
 V.mistake = (q) => readerShell({ mode: 'browse', page: pageOf(+q.g), focus: +q.g });
 V.mistake.after = () => readerAfter();
 
+// the "mark as done" target of the open reader: a review period or a weak page
+const rDone = () => (R.weak ? (S.weakDone[today()] || []).includes(R.weak) : !!S.done[R.key]);
+const rDoneAttr = () => (R.weak ? `data-act="weak-done" data-p="${R.weak}"` : `data-act="seg-done" data-key="${R.key}"`);
 function readerShell(opts) {
   R = { ...opts, order: new Map(), list: [], revealed: 0, hint: 0, sessionMistakes: 0 };
   if (opts.seg) {
@@ -345,7 +354,7 @@ function readerShell(opts) {
   } else if (opts.mode === 'learn') {
     bar = '<div class="lpanel" id="lpanel"></div>';
   } else if (opts.mode === 'read') {
-    bar = `<div class="rbar"><button class="btn lav grow" data-act="seg-done" data-key="${opts.key}">${S.done[opts.key] ? 'مكتملة ✓ (إلغاء)' : `${icon('check')} تحديد كمكتمل`}</button>
+    bar = `<div class="rbar"><button class="btn lav grow" ${rDoneAttr()}>${rDone() ? 'مكتملة ✓ (إلغاء)' : `${icon('check')} تحديد كمكتمل`}</button>
       <button class="fab" data-act="play-range" aria-label="استماع">${icon('speaker')}</button></div>`;
   } else {
     bar = `<div class="rbar browse">
@@ -522,7 +531,7 @@ A['t-menu'] = () => {
     <button class="mrow" data-act="t-all">${icon('eye')} إظهار الكل</button>
     <button class="mrow" data-act="t-restart">${icon('undo')} إعادة التسميع من البداية</button>
     <button class="mrow" data-act="play-range">${icon('speaker')} استماع للمقطع</button>
-    <button class="mrow" data-act="seg-done" data-key="${R.key}">${icon('check')} ${S.done[R.key] ? 'إلغاء إكمال الفترة' : 'تحديد الفترة كمكتملة'}</button>`);
+    <button class="mrow" ${rDoneAttr()}>${icon('check')} ${rDone() ? 'إلغاء الإكمال' : R.weak ? 'تحديد التقوية كمكتملة' : 'تحديد الفترة كمكتملة'}</button>`);
 };
 A['t-mistake'] = () => {
   const g = R.list[Math.max(0, R.revealed - 1)];
@@ -539,7 +548,7 @@ A['t-jump'] = () => A['t-menu']();
 function finishTest() {
   setTimeout(() => openSheet(`<div class="done-sheet ${R.p !== undefined ? `pc${R.p}` : ''}"><span class="okc">${icon('check')}</span><h2>أحسنت!</h2>
     ${R.sessionMistakes ? `<p class="muted">سجّلت ${ar(R.sessionMistakes)} ${R.sessionMistakes === 1 ? 'خطأ' : 'أخطاء'} في هذا التسميع.</p>` : ''}
-    ${S.done[R.key] ? '' : `<button class="btn lav wide" data-act="seg-done" data-key="${R.key}">${icon('check')} تحديد الفترة كمكتملة</button>`}
+    ${rDone() ? '' : `<button class="btn lav wide" ${rDoneAttr()}>${icon('check')} ${R.weak ? 'تحديد التقوية كمكتملة' : 'تحديد الفترة كمكتملة'}</button>`}
     <button class="btn primary wide" data-act="back">رجوع</button></div>`), 250);
 }
 
@@ -555,7 +564,8 @@ function onWordTap(span) {
   const [s, a] = fromGid(g);
   openSheet(`<p class="muted center">${surahName(s)} · الآية ${ar(a)} · صفحة ${ar(pageOf(g))}</p>
     <button class="mrow" data-act="w-mistake" data-g="${g}">${icon('alertC')} ${hasMistake(g) ? 'إزالة من الأخطاء' : 'إضافة إلى أخطائي'}</button>
-    <button class="mrow" data-act="w-play" data-g="${g}">${icon('speaker')} استماع للآية</button>`, { title: 'الآية' });
+    <button class="mrow" data-act="w-play" data-g="${g}">${icon('speaker')} استماع للآية</button>
+    ${simFor(g).length ? `<button class="mrow" data-act="sim" data-g="${g}">${icon('list')} المتشابهات (${ar(simFor(g).length)})</button>` : ''}`, { title: 'الآية' });
 }
 A['w-mistake'] = (el) => { const added = toggleMistake(+el.dataset.g); if (R && R.mode === 'test') R.sessionMistakes = Math.max(0, R.sessionMistakes + (added ? 1 : -1)); closeSheet(); refreshReader(); toast(added ? 'أُضيفت إلى أخطائي' : 'أُزيلت من أخطائي'); };
 A['w-play'] = (el) => { closeSheet(); playAyahs([+el.dataset.g], S.settings.ayahRepeat); };
@@ -860,6 +870,7 @@ function learnPanel() {
       <button class="btn primary grow" data-act="learn-ok">${icon('check')} صحيحة${target > 1 ? ` ${ar(L.n + 1)}/${ar(target)}` : ''}</button>`;
   }
   host.innerHTML = `<div class="lhead"><span class="lchips">${chips}</span>
+      ${L.ph !== 'whole' && simFor(g).length ? `<button class="pill gold" data-act="sim" data-g="${g}">${icon('alertC')} متشابهات</button>` : ''}
       <span class="muted small">${L.ph === 'whole' ? ayahWord(N) : `${ar(L.i + 1)} / ${ar(N)}`}</span>
       <button class="cbtn sm" data-act="learn-menu" aria-label="المزيد">${icon('dots')}</button></div>
     <b class="ltitle">${title}</b>${dots}
@@ -965,31 +976,47 @@ V.mistakes = () => {
       ${open ? items.map((m) => {
         const [, a] = fromGid(m.g);
         return `<div class="card mcard"><div class="row"><span class="pill teal">${ar(s)}:${ar(a)}</span><span class="muted">صفحة ${ar(pageOf(m.g))}</span>
+          <span class="grow"></span>
+          ${simFor(m.g).length ? `<button class="pill gold" data-act="sim" data-g="${m.g}">متشابهات ${ar(simFor(m.g).length)}</button>` : ''}
           <button class="cbtn sm" data-act="del-mis" data-g="${m.g}" aria-label="حذف">${icon('x')}</button></div>
+          <small class="muted mstage">${stageLabel(m)} · ${misDue(m) ? '<b class="red-t">مستحقة اليوم</b>' : `المراجعة ${dueLabel(m)}`}${m.lapses ? ` · نُسيت ${ar(m.lapses)}×` : ''}</small>
           <a class="ayah-glyphs" href="#/mistake?g=${m.g}" data-ayah="${m.g}"><span class="muted">…</span></a></div>`;
       }).join('') : ''}`;
   }).join('');
+  const due = dueMistakes().length;
+  const weak = [...pageWeakness().entries()].filter(([, v]) => v >= 2).sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 5);
+  const head = S.mistakes.length || S.misDone.length ? `
+    ${due ? `<a class="btn lav wide big" href="#/misrev">${icon('undo')} راجع أخطاء اليوم · ${ar(due)}</a>` : `<div class="note">${icon('check')} لا أخطاء مستحقة اليوم${S.mistakes.length ? ` · القادمة ${dueLabel(S.mistakes.slice().sort((a, b) => ((a.due || a.date) < (b.due || b.date) ? -1 : 1))[0])}` : ''}</div>`}
+    <div class="stats3 card"><div><b>${ar(S.mistakes.length)}</b><small>قيد المراجعة</small></div><div><b>${ar(due)}</b><small>مستحقة اليوم</small></div><div><b>${ar(S.misDone.length)}</b><small>أتقنتها</small></div></div>
+    <p class="muted small">كل خطأ يُراجَع بعد ${MIS_STEPS.map((n) => ar(n)).join('، ')} يومًا كلما سمّعته صحيحًا، فإذا تجاوز المرحلة الأخيرة خرج من أخطائك. وإذا أخطأت فيه عاد إلى البداية.</p>
+    ${weak.length ? `<div class="sec-h"><h2>الصفحات الأضعف</h2></div><div class="card">${weak.map(([p, v]) => `<a class="nrow" href="#/reader?pg=${p}&mode=test"><span class="num">${ar(p)}</span><span class="grow"><b>صفحة ${ar(p)}</b><small class="muted">${pageRangeLabel(p)}</small></span><span class="pill red">${arNum(v)}</span>${icon('chevL')}</a>`).join('')}</div>` : ''}
+    <div class="sec-h"><h2>حسب السورة</h2></div>` : '';
   return `<div class="page-pad">${topbar('أخطائي', { right: S.mistakes.length ? `<button class="cbtn" data-act="del-all-mis" aria-label="حذف الكل">${icon('trash', 'red')}</button>` : '' })}
+    ${head}
     ${html || `<div class="empty">${icon('check', 'big')}<p>لا توجد أخطاء مسجّلة.</p><small class="muted">اضغط على أي آية في المصحف لإضافتها إلى أخطائك، أو سجّل الخطأ أثناء التسميع.</small></div>`}
   </div>`;
 };
 V.mistakes.after = () => {
+  if (!SIM) loadSimilar().then(() => { if (current.path === 'mistakes') rerender(); }).catch(() => {});
   document.querySelectorAll('[data-ayah]').forEach(async (el) => {
     const g = +el.dataset.ayah;
     try { el.innerHTML = await ayahGlyphHtml(g); } catch (e) { el.innerHTML = '<span class="muted">تعذّر التحميل</span>'; }
   });
 };
-async function ayahGlyphHtml(g) {
+// mark: optional Set of word indices (0-based, words only) to highlight, as computed on the 1405 text
+async function ayahGlyphHtml(g, mark = null) {
   if (EDITION === '1405') {
     const p = pageOf(g);
     await loadOldFont();
-    let html = '';
+    let html = '', k = 0;
     for (const pp of p < 604 ? [p, p + 1] : [p]) {
       const d = await loadPage(pp);
       for (const l of d.l) for (const tk of l.t) {
         if (tk[0] !== g) continue;
         const f = featureCss(plainFeatures(tk));
-        html += `<span class="${tk[1] === 'e' ? 'e' : ''}"${f ? ` style='font-feature-settings:${f}'` : ''}>${esc(tk[2])}</span>`;
+        const cls = tk[1] === 'e' ? 'e' : mark && mark.has(k) ? 'df' : '';
+        if (tk[1] !== 'e') k++;
+        html += `<span class="${cls}"${f ? ` style='font-feature-settings:${f}'` : ''}>${esc(tk[2])}</span>`;
       }
     }
     return `<span class="old" style="font-family:'${OLD_FAMILY}'">${html}</span>`;
@@ -997,14 +1024,20 @@ async function ayahGlyphHtml(g) {
   const p = pageOf(g);
   const pages = [p];
   if (p < 604) { const d2 = await loadPage(p + 1); if (d2.l.some((l) => l.c && l.a <= g && l.d.some((x) => l.a + x === g))) pages.push(p + 1); }
-  let html = '';
+  let html = '', k = 0;
+  if (mark && mark.n !== META.ayahWords[g - 1]) mark = null; // the two editions split this ayah differently
   for (const pp of pages) {
     const d = await loadPage(pp);
     await loadFont(d.f);
     let words = '';
     for (const l of d.l) {
       if (!l.c) continue;
-      for (let i = 0; i < l.c.length; i++) if (l.a + l.d[i] === g) words += `<span class="${l.t[i] === 'e' ? 'e' : ''}">${glyph(l.c[i])}</span>`;
+      for (let i = 0; i < l.c.length; i++) {
+        if (l.a + l.d[i] !== g) continue;
+        const e = l.t[i] === 'e';
+        words += `<span class="${e ? 'e' : mark && mark.has(k) ? 'df' : ''}">${glyph(l.c[i])}</span>`;
+        if (!e) k++;
+      }
     }
     html += `<span style="font-family:${fontFamily(d.f)}">${words}</span>`;
   }
@@ -1013,6 +1046,176 @@ async function ayahGlyphHtml(g) {
 A.grp = (el) => { const s = +el.dataset.s; openGroups.has(s) ? openGroups.delete(s) : openGroups.add(s); rerender(); };
 A['del-mis'] = (el) => { toggleMistake(+el.dataset.g); rerender(); };
 A['del-all-mis'] = () => confirmSheet('حذف جميع الأخطاء المسجّلة؟', 'حذف الكل', () => { S.mistakes = []; save(); closeSheet(true); rerender(); });
+
+/* ================= similar ayahs (المتشابهات) ================= */
+let SIM = null, SIMP = null;
+function loadSimilar() {
+  if (!SIMP) {
+    SIMP = fetch('data/similar.json').then((r) => r.json()).then((j) => {
+      SIM = new Map();
+      for (const [g, ...rest] of j.s) SIM.set(g, rest);
+      return SIM;
+    }).catch((e) => { SIMP = null; throw e; });
+  }
+  return SIMP;
+}
+const simFor = (g) => (SIM && SIM.get(g)) || [];
+const DIAC = /[ً-ٰٟۖ-ۭـࣰ-ࣿ]/g;
+const normWord = (w) => w.replace(DIAC, '').replace(/[ٱأإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/[^ء-ي]/g, '');
+// the words of an ayah, normalized, from the 1405 text
+async function ayahWordsN(g) {
+  const p = pageOf(g), out = [];
+  for (const pp of p < 604 ? [p, p + 1] : [p]) {
+    const d = await loadPage(pp, '1405');
+    for (const l of d.l) for (const tk of l.t || []) if (tk[0] === g && tk[1] === 'w') out.push(normWord(tk[2]));
+  }
+  return out;
+}
+// indices of the words of b that are not part of the longest common subsequence with a
+function diffMarks(a, b) {
+  const n = a.length, m = b.length;
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const keep = new Set();
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (a[i] === b[j]) { keep.add(j); i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
+  }
+  const mark = new Set();
+  for (let j = 0; j < m; j++) if (!keep.has(j)) mark.add(j);
+  mark.n = m;
+  return mark;
+}
+const ayahRef = (g) => { const [s, a] = fromGid(g); return `${surahName(s)} ${ar(a)}`; };
+// html for the similar ayahs of g, the words that differ from g highlighted
+async function similarHtml(g, { open = true } = {}) {
+  await loadSimilar();
+  const sims = simFor(g);
+  if (!sims.length) return '';
+  const base = await ayahWordsN(g);
+  const rows = await Promise.all(sims.map(async (h) => {
+    const mark = diffMarks(base, await ayahWordsN(h));
+    return `<div class="simrow"><div class="row"><span class="pill teal">${ayahRef(h)}</span><span class="muted small">صفحة ${ar(pageOf(h))}</span>${mark.size || mark.n !== base.length ? '' : '<span class="pill sm">مطابقة تمامًا</span>'}
+      ${open ? `<a class="cbtn sm" href="#/mistake?g=${h}" aria-label="فتح في المصحف">${icon('book')}</a>` : ''}</div>
+      <div class="ayah-glyphs">${await ayahGlyphHtml(h, mark)}</div></div>`;
+  }));
+  return rows.join('');
+}
+A.sim = async (el) => {
+  const g = +el.dataset.g;
+  openSheet(`<div class="simrow base"><div class="row"><span class="pill gold">${ayahRef(g)}</span><span class="muted small">صفحة ${ar(pageOf(g))}</span></div>
+    <div class="ayah-glyphs" id="simbase"><span class="muted">…</span></div></div>
+    <p class="muted small">الكلمات المختلفة ملوّنة في كل آية مشابهة.</p><div id="simlist"><p class="muted">جارٍ التحميل…</p></div>`, { title: 'المتشابهات', cls: 'tall' });
+  try {
+    const [b, l] = await Promise.all([ayahGlyphHtml(g), similarHtml(g)]);
+    const bEl = document.getElementById('simbase'), lEl = document.getElementById('simlist');
+    if (bEl) bEl.innerHTML = b;
+    if (lEl) lEl.innerHTML = l || '<p class="muted">لا توجد آيات مشابهة.</p>';
+  } catch (e) { const lEl = document.getElementById('simlist'); if (lEl) lEl.innerHTML = '<p class="muted">تعذّر التحميل.</p>'; }
+};
+
+/* ================= mistakes review (spaced repetition) ================= */
+let MR = null;
+const stageLabel = (m) => `المرحلة ${ar((m.lv || 0) + 1)} من ${ar(MIS_STEPS.length)}`;
+function dueLabel(m) {
+  const n = diffDays(today(), m.due || m.date);
+  return n <= 0 ? 'مستحقة اليوم' : n === 1 ? 'غدًا' : `بعد ${dayWord(n)}`;
+}
+V.misrev = () => {
+  if (!MR) MR = { list: dueMistakes().map((m) => m.g), i: 0, shown: false, hint: 0, ok: 0, bad: 0, mastered: 0 };
+  const top = topbar('مراجعة الأخطاء', { right: MR.i < MR.list.length ? `<span class="muted">${ar(MR.i + 1)} / ${ar(MR.list.length)}</span>` : '' });
+  if (MR.i >= MR.list.length) {
+    const next = S.mistakes.map((m) => m.due || m.date).sort()[0];
+    return `<div class="page-pad">${top}<div class="done-sheet"><span class="okc">${icon('check')}</span>
+      <h2>${MR.list.length ? 'أتممت مراجعة أخطائك' : 'لا أخطاء مستحقة اليوم'}</h2>
+      ${MR.list.length ? `<div class="stats3 card"><div><b>${ar(MR.ok)}</b><small class="muted">صحيحة</small></div><div><b class="red-t">${ar(MR.bad)}</b><small class="muted">أخطأت</small></div><div><b>${ar(MR.mastered)}</b><small class="muted">أتقنتها</small></div></div>` : ''}
+      ${next ? `<p class="muted">المراجعة القادمة ${next <= today() ? 'اليوم' : shortFmt.format(parseKey(next))}.</p>` : ''}
+      <a class="btn primary wide" href="#/mistakes">أخطائي</a></div></div>`;
+  }
+  const g = MR.list[MR.i];
+  const m = S.mistakes.find((x) => x.g === g) || { lv: 0 };
+  const [s, a] = fromGid(g);
+  const prev = a > 1 ? g - 1 : null;
+  return `<div class="page-pad">${top}
+    <div class="bar"><i style="width:${(MR.i / MR.list.length) * 100}%"></i></div>
+    <div class="card mrcard">
+      <div class="row"><span class="pill teal">${surahName(s)} ${ar(a)}</span><span class="muted small">صفحة ${ar(pageOf(g))}</span><span class="grow"></span><span class="pill">${stageLabel(m)}</span></div>
+      ${prev ? `<small class="muted">ما قبلها</small><div class="ayah-glyphs dim" data-ayah="${prev}"><span class="muted">…</span></div>` : `<small class="muted">أول آية في سورة ${surahName(s)}</small>`}
+      <small class="muted">${MR.shown ? 'الآية' : 'سمّع الآية التالية غيبًا، ثم اكشفها'}</small>
+      <div class="ayah-glyphs mr-target ${MR.shown ? '' : 'cover'}" data-ayah="${g}" data-hint="${MR.hint}"><span class="muted">…</span></div>
+    </div>
+    ${MR.shown ? '<div id="mrsim"></div>' : ''}
+    <div class="floating mrbar">${MR.shown
+      ? `<button class="btn ghost grow" data-act="mr-ans" data-ok="0">${icon('x')} أخطأت</button><button class="btn primary grow" data-act="mr-ans" data-ok="1">${icon('check')} صحيحة</button>`
+      : `<button class="fab" data-act="mr-play" aria-label="استماع">${icon('speaker')}</button><button class="fab" data-act="mr-hint" aria-label="تلميح">${icon('bulb', 'gold')}</button><button class="btn lav grow" data-act="mr-show">${icon('eye')} اكشف الآية</button>`}</div>
+    <div style="height:110px"></div>
+  </div>`;
+};
+V.misrev.after = () => {
+  document.querySelectorAll('[data-ayah]').forEach(async (el) => {
+    try {
+      el.innerHTML = await ayahGlyphHtml(+el.dataset.ayah);
+      const h = +(el.dataset.hint || 0);
+      if (h) [...el.querySelectorAll('span > span:not(.e)')].slice(0, h).forEach((x) => x.classList.add('show'));
+    } catch (e) { el.innerHTML = '<span class="muted">تعذّر التحميل</span>'; }
+  });
+  const host = document.getElementById('mrsim');
+  if (host) {
+    const g = MR.list[MR.i];
+    similarHtml(g).then((h) => { if (h && host.isConnected) host.innerHTML = `<h3 class="sub">${icon('alertC')} انتبه للمتشابه</h3><div class="card">${h}</div>`; }).catch(() => {});
+  }
+};
+A['mr-show'] = () => { MR.shown = true; rerender(); };
+A['mr-hint'] = () => {
+  const g = MR.list[MR.i];
+  MR.hint = Math.min(MR.hint + 1, META.ayahWords[g - 1]);
+  const el = document.querySelector('.mr-target');
+  if (el) { el.dataset.hint = MR.hint; [...el.querySelectorAll('span > span:not(.e)')].slice(0, MR.hint).forEach((x) => x.classList.add('show')); }
+};
+A['mr-play'] = () => playAyahs([MR.list[MR.i]], S.settings.ayahRepeat);
+A['mr-ans'] = (el) => {
+  const ok = el.dataset.ok === '1' && !MR.hint; // a hinted recitation does not count as correct
+  const r = reviewMistake(MR.list[MR.i], ok);
+  if (ok) MR.ok++; else MR.bad++;
+  if (r === 'mastered') { MR.mastered++; toast('أتقنتها ✓ خرجت من أخطائك'); }
+  else if (el.dataset.ok === '1' && MR.hint) toast('استعنت بالتلميح فتُعاد غدًا');
+  MR.i++; MR.shown = false; MR.hint = 0;
+  stopAudio();
+  rerender();
+};
+
+/* ================= weak pages ================= */
+function pageRangeLabel(p) {
+  const g1 = firstGidOfPage(p), g2 = p === 604 ? META.total : firstGidOfPage(p + 1) - 1;
+  return gRangeLabel(g1, g2);
+}
+function weakRow(p, d = today()) {
+  const on = (S.weakDone[d] || []).includes(p);
+  const w = pageWeakness().get(p) || 0;
+  return `<div class="nrow">
+    <span class="ricon red">${icon('alertC')}</span>
+    <span class="grow"><b>تقوية · صفحة ${ar(p)}</b><small class="muted">${pageRangeLabel(p)} · ضعف ${arNum(w)}</small></span>
+    <a class="cbtn sm" href="#/reader?pg=${p}&mode=test" aria-label="تسميع">${icon('brain')}</a>
+    <button class="check ${on ? 'on' : ''}" data-act="weak-done" data-p="${p}" aria-label="تمت التقوية">${on ? icon('check') : ''}</button>
+  </div>`;
+}
+A['weak-done'] = (el) => {
+  const p = +el.dataset.p;
+  toggleWeakDone(p);
+  const on = (S.weakDone[today()] || []).includes(p);
+  closeSheet(true);
+  if (current.path === 'reader') go('home'); else rerender();
+  if (on) toast('قوّاك الله ✓');
+};
+// the extra daily cards on the home screen: due mistakes and pages to strengthen
+function extraCards() {
+  const due = dueMistakes().length;
+  const weak = weakPagesFor();
+  if (!due && !weak.length) return '';
+  return `<div class="card extra">
+    ${due ? `<a class="nrow" href="#/misrev"><span class="ricon red">${icon('undo')}</span><span class="grow"><b>مراجعة الأخطاء</b><small class="muted">${ar(due)} ${due === 1 ? 'آية مستحقة' : due === 2 ? 'آيتان مستحقتان' : 'آيات مستحقة'} اليوم</small></span>${icon('chevL')}</a>` : ''}
+    ${weak.map((p) => weakRow(p)).join('')}
+  </div>`;
+}
 
 /* ================= history ================= */
 let histTab = 'cal', histMonth = null, histDay = null;
@@ -1355,6 +1558,11 @@ V.hifzset = () => {
       <div class="frow"><span>المقطع كاملًا غيبًا</span>${stepper('learnWhole', times(s.learnWhole), { min: s.learnWhole <= 1, max: s.learnWhole >= 10 })}</div>
     </div>
     <p class="muted small">التسميع غيبًا يُحتسب متتاليًا: أي خطأ يعيد العدّ من الصفر.</p>
+    <h3 class="sub">ورد التقوية</h3>
+    <div class="card form">
+      <div class="frow"><span>صفحات ضعيفة يوميًا</span>${stepper('weakDaily', s.weakDaily ? `${ar(s.weakDaily)} ${s.weakDaily === 1 ? 'صفحة' : s.weakDaily === 2 ? 'صفحتان' : 'صفحات'}` : 'متوقف', { min: s.weakDaily <= 0, max: s.weakDaily >= 3 })}</div>
+    </div>
+    <p class="muted small">تُقترح كل يوم أكثر الصفحات أخطاءً لتسمّعها زيادة على وردك، ولا تتكرر الصفحة قبل أسبوع.</p>
   </div>`;
 };
 
@@ -1458,6 +1666,7 @@ A.step = (el) => {
     case 'ayahRepeat': s.ayahRepeat = clamp(s.ayahRepeat + d, 1, 10); save(); break;
     case 'rangeRepeat': s.rangeRepeat = clamp(s.rangeRepeat + d, 1, 10); save(); break;
     case 'learnListen': case 'learnRecite': case 'learnWhole': s[id] = clamp(s[id] + d, 1, 10); save(); break;
+    case 'weakDaily': s.weakDaily = clamp(s.weakDaily + d, 0, 3); save(); break;
     case 'learnLook': s.learnLook = clamp(s.learnLook + d, 1, 20); save(); break;
   }
   rerender();
@@ -1542,6 +1751,7 @@ onChange(() => {});
 
 loadMeta().then(() => setEdition(S.settings.edition)).then(() => {
   lastDay = today(); render();
+  loadSimilar().catch(() => {});
   initSync(() => { setEdition(S.settings.edition).then(() => render()); });
 }).catch(() => {
   app.innerHTML = '<div class="loading err">تعذّر تحميل البيانات.</div>';

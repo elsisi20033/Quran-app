@@ -1,9 +1,9 @@
 // Offline support: app shell + page data (stale-while-revalidate), fonts & audio cache-first.
-const VERSION = 'v14';
+const VERSION = 'v15';
 const SHELL = `shell-${VERSION}`;
 const DATA = 'data-v1';
 const FONTS = 'fonts-v1';
-const ASSETS = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/quran.js', 'js/store.js', 'js/ui.js', 'js/mushaf.js', 'js/sync.js', 'js/firebase-config.js', 'data/meta.json', 'data/1405/meta.json', 'fonts/oldmadina-qmh.woff2', 'manifest.webmanifest', 'icons/icon.svg'];
+const ASSETS = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/quran.js', 'js/store.js', 'js/ui.js', 'js/mushaf.js', 'js/sync.js', 'js/firebase-config.js', 'data/meta.json', 'data/similar.json', 'data/1405/meta.json', 'fonts/oldmadina-qmh.woff2', 'manifest.webmanifest', 'icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

@@ -22,6 +22,7 @@ export const DEFAULTS = {
   learnLook: 5,   // read it looking at the mushaf
   learnRecite: 3, // recite it from memory without a mistake
   learnWhole: 3,  // recite the whole portion from memory
+  weakDaily: 1,   // weak pages suggested for strengthening each day (0 = off)
   pageFlip: true, // review pages flip sideways one at a time (false = vertical scroll)
 };
 
@@ -37,7 +38,9 @@ function fresh() {
     done: {},         // "cycle:seg" -> date completed
     newDone: {},      // "date:itemId" -> 1
     memLog: {},       // date -> number of ayahs memorized
-    mistakes: [],     // {g, date}
+    mistakes: [],     // {g, date, lv, due, lapses} — reviewed with spaced repetition
+    misDone: [],      // mistakes that were mastered {g, date, lapses}
+    weakDone: {},     // date -> [pages strengthened that day]
     lastPage: 1,
     learn: null,      // guided memorization in progress {g1, g2, i, ph, n, date}
   };
@@ -346,11 +349,70 @@ export function toggleDone(key) {
 export function mistakesIn(seg) {
   return S.mistakes.filter((m) => seg.some(([a, b]) => m.g >= a && m.g <= b)).length;
 }
+// returns true when the ayah was added to the mistakes
 export function toggleMistake(g) {
   const i = S.mistakes.findIndex((m) => m.g === g);
-  if (i >= 0) S.mistakes.splice(i, 1); else S.mistakes.push({ g, date: today() });
+  if (i >= 0) S.mistakes.splice(i, 1);
+  else {
+    const old = S.misDone.findIndex((m) => m.g === g); // forgotten again after it was mastered
+    const lapses = old >= 0 ? S.misDone.splice(old, 1)[0].lapses + 1 : 0;
+    S.mistakes.push({ g, date: today(), lv: 0, due: addDays(today(), 1), lapses });
+  }
   save();
   return i < 0;
+}
+
+/* ---------- mistakes review (spaced repetition) ---------- */
+// days until the next review after a correct recitation at each level; past the last one it is mastered
+export const MIS_STEPS = [1, 3, 7, 14, 30];
+export const misDue = (m, d = today()) => (m.due || m.date) <= d;
+export const dueMistakes = (d = today()) => S.mistakes.filter((m) => misDue(m, d)).sort((a, b) => a.g - b.g);
+// ok: recited correctly; returns 'up' | 'mastered' | 'reset'
+export function reviewMistake(g, ok) {
+  const i = S.mistakes.findIndex((m) => m.g === g);
+  if (i < 0) return null;
+  const m = S.mistakes[i];
+  const t = today();
+  let r;
+  if (!ok) { m.lv = 0; m.lapses = (m.lapses || 0) + 1; m.due = addDays(t, 1); r = 'reset'; }
+  else {
+    const lv = m.lv || 0;
+    if (lv >= MIS_STEPS.length - 1) { S.mistakes.splice(i, 1); S.misDone.push({ g, date: t, lapses: m.lapses || 0 }); r = 'mastered'; }
+    else { m.lv = lv + 1; m.due = addDays(t, MIS_STEPS[lv]); r = 'up'; }
+  }
+  m.last = t;
+  save();
+  return r;
+}
+
+/* ---------- weak pages ---------- */
+// how shaky each page is: an open mistake counts 1 plus 1 for every time it was forgotten again;
+// a mastered one still counts ½ (+½ per lapse) for 60 days
+export function pageWeakness() {
+  const w = new Map();
+  const add = (g, v) => { const p = META.ayahPage[g - 1]; w.set(p, (w.get(p) || 0) + v); };
+  for (const m of S.mistakes) add(m.g, 1 + (m.lapses || 0));
+  const t = today();
+  for (const m of S.misDone) if (diffDays(m.date, t) <= 60) add(m.g, 0.5 + 0.5 * (m.lapses || 0));
+  return w;
+}
+// today's pages to strengthen: the weakest (score >= 2) not strengthened in the last 7 days, worst first
+export function weakPagesFor(d = today()) {
+  const n = S.settings.weakDaily;
+  if (!n) return [];
+  const done = S.weakDone[d] || [];
+  if (done.length >= n) return done.slice();
+  const recent = new Set();
+  for (let i = 1; i <= 7; i++) for (const p of S.weakDone[addDays(d, -i)] || []) recent.add(p);
+  const cand = [...pageWeakness().entries()].filter(([p, v]) => v >= 2 && !recent.has(p) && !done.includes(p)).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  return [...done, ...cand.slice(0, n - done.length).map(([p]) => p)];
+}
+export function toggleWeakDone(p, d = today()) {
+  const l = S.weakDone[d] || (S.weakDone[d] = []);
+  const i = l.indexOf(p);
+  if (i >= 0) l.splice(i, 1); else l.push(p);
+  if (!l.length) delete S.weakDone[d];
+  save();
 }
 export const hasMistake = (g) => S.mistakes.some((m) => m.g === g);
 

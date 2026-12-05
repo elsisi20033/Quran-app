@@ -473,3 +473,27 @@ button.row-card { text-align: start; }
 .learn-card { border: 1px solid #3d3960; }
 .lsteps { padding-inline-start: 20px; margin: 6px 0; line-height: 1.8; }
 .lsteps b { color: var(--teal); }
+
+/* mistakes review, similar ayahs, weak pages */
+.ricon.red { background: rgba(255,90,79,.14); color: var(--red); }
+.card.extra { padding: 6px 16px; }
+.card.extra .nrow + .nrow { border-top: 1px solid #2c2c2e; }
+.card.extra .nrow { padding: 10px 0; }
+.mstage { display: block; margin-top: 6px; }
+.ayah-glyphs .df { color: var(--gold); background: rgba(227,183,77,.14); border-radius: 6px; }
+.simrow { padding: 10px 0; }
+.simrow + .simrow { border-top: 1px solid #2c2c2e; }
+.simrow .row { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.simrow .row .cbtn { margin-inline-start: auto; }
+.simrow.base { border-bottom: 1px solid #2c2c2e; margin-bottom: 8px; }
+.mrcard { display: flex; flex-direction: column; gap: 6px; }
+.mrcard .row { display: flex; align-items: center; gap: 8px; }
+.ayah-glyphs.dim { opacity: .55; }
+.ayah-glyphs.cover { min-height: 64px; border: 1.5px dashed #3a3a3c; border-radius: 14px; }
+.ayah-glyphs.cover span { visibility: hidden; }
+.ayah-glyphs.cover span.show { visibility: visible; }
+.mrbar { display: flex; gap: 8px; align-items: center; }
+.mrbar .grow { flex: 1; }
+.mrbar .fab { width: 56px; height: 56px; }
+.floating.mrbar { padding: 0 16px; margin: 0 auto; max-width: 560px; }
+.mrbar > * { pointer-events: auto; }
