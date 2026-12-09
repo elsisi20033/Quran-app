@@ -143,9 +143,8 @@ V.home = () => {
       main = `<div class="alldone">${icon('check', 'big')}<h3>أتممت مراجعة ${d === t ? 'اليوم' : 'هذا اليوم'}</h3><p class="muted">بارك الله فيك وثبّتك.</p></div>`;
     }
     const newRows = past ? '' : groupNew(news).map((g) => newRow(g, d)).join('');
-    const watermark = cur && !past ? `<span class="wm">${PERIOD_NAMES[cur.p]}</span>` : '';
-    const remainingW = real.filter((p) => !p.done).reduce((s, p) => s + segWeight(p.seg), 0);
-    reviewHtml = `<div class="card review ${cur && !past ? `pc${cur.p}` : ''}">${watermark}<div class="rv-main">${main}</div>${newRows ? `<div class="rv-news">${newRows}</div>` : ''}</div>
+        const remainingW = real.filter((p) => !p.done).reduce((s, p) => s + segWeight(p.seg), 0);
+    reviewHtml = `<div class="card review ${cur && !past ? `pc${cur.p}` : ''}"><div class="rv-main">${main}</div>${newRows ? `<div class="rv-news">${newRows}</div>` : ''}</div>
       <button class="card daybar" data-act="daily">
         <span class="dots">${periods.map((p) => `<i class="pc${p.p} ${p.done ? 'd' : ''} ${cur && !past && p.key === cur.key ? 'c' : ''} ${p.postponed ? 'x' : ''}"></i>`).join('')}</span>
         <span class="muted">${past ? 'تفاصيل اليوم' : remainingW > 0 ? `تبقّى ${pagesLabel(remainingW)} ص ${d === t ? 'اليوم' : ''}` : 'اكتملت الفترات'}</span>
@@ -631,12 +630,15 @@ V.hifz = () => {
   const grads = S.graduated.slice(-5).reverse().map((it) => `<div class="mini-row">${surahName(it.s)} ${ar(it.a)}–${ar(it.b)} <span class="muted">· انضم ${shortFmt.format(parseKey(it.joined))}</span></div>`).join('');
   const week = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6));
   const maxv = Math.max(1, ...week.map((k) => S.memLog[k] || 0));
+  const weekSum = week.reduce((n, k) => n + (S.memLog[k] || 0), 0);
+  const learnTop = learnResumeCard() || (pl && !pl.paused && planGoal(pl) ? `<button class="btn lav wide big" data-act="learn-start" data-g1="${planGoal(pl)[0]}" data-g2="${planGoal(pl)[1]}">${icon('brain')} احفظ ورد اليوم · ${gRangeLabel(...planGoal(pl))}</button>` : '');
   return `<div class="page-pad">
     <header class="topbar"><span></span><h2>الحفظ</h2><div class="tb-right"><button class="cbtn" data-act="how" aria-label="كيف يعمل">${icon('info')}</button></div></header>
     ${planCard}
-    ${learnResumeCard() || (pl && !pl.paused && planGoal(pl) ? `<button class="btn lav wide big" data-act="learn-start" data-g1="${planGoal(pl)[0]}" data-g2="${planGoal(pl)[1]}">${icon('brain')} احفظ ورد اليوم · ${gRangeLabel(...planGoal(pl))}</button>` : '')}
-    <a class="btn primary wide big" href="#/register">${icon('plus')} تسجيل حفظ جديد</a>
-    <div class="card week">${week.map((k) => `<div><i style="height:${((S.memLog[k] || 0) / maxv) * 100}%"></i><small>${ar(S.memLog[k] || 0)}</small><span>${new Intl.DateTimeFormat('ar-EG', { weekday: 'narrow' }).format(parseKey(k))}</span></div>`).join('')}</div>
+    ${learnTop}
+    <a class="btn ${learnTop ? 'ghost' : 'primary big'} wide" href="#/register">${icon('plus')} تسجيل حفظ جديد</a>
+    <div class="sec-h"><h2>آيات هذا الأسبوع</h2><span class="muted">${ar(weekSum)}</span></div>
+    ${weekSum ? `<div class="card week">${week.map((k) => `<div><i style="height:${((S.memLog[k] || 0) / maxv) * 100}%"></i><small>${ar(S.memLog[k] || 0)}</small><span>${new Intl.DateTimeFormat('ar-EG', { weekday: 'narrow' }).format(parseKey(k))}</span></div>`).join('')}</div>` : '<p class="muted pad">لم تسجّل حفظًا هذا الأسبوع بعد. ما تسجّله يظهر هنا يومًا بيوم.</p>'}
     <div class="sec-h"><h2>الجديد</h2><span class="muted">${ar(S.newItems.length)}</span></div>
     ${list || '<p class="muted pad">لا يوجد حفظ جديد قيد المراجعة اليومية.</p>'}
     ${grads ? `<div class="sec-h"><h2>انضم إلى برنامجك</h2></div><div class="card">${grads}</div>` : ''}
